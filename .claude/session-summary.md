@@ -11,10 +11,11 @@ commits instead of copying logs.
 
 - Repository baseline adopted: frostyard/core
   [ADR-0071](https://github.com/frostyard/core/blob/main/docs/adr/0071-hold-every-code-repository-to-one-baseline.md)
-  rows B1 to B16, landed by this PR (`.github/workflows/ci.yml` runs
-  `make ci` from the `Verify` job, `make ci` calls `make verify`, least-privilege
-  workflow permissions, the root `SECURITY.md`, and
-  `updex/repository_baseline_contract_test.go` pinning each row).
+  (then rows B1 to B16; core now has B1 to B20), adopted in an earlier PR
+  (`.github/workflows/ci.yml` runs `make ci` from the `Verify` job,
+  `make ci` calls `make verify`, least-privilege workflow permissions, the
+  root `SECURITY.md`, and `updex/repository_baseline_contract_test.go`
+  pinning individual rows).
 
 ## Last landed
 

@@ -3,6 +3,7 @@ package updex
 import (
 	"fmt"
 	"os"
+	"path"
 	"strings"
 	"testing"
 
@@ -35,8 +36,15 @@ func checkPackagedHelpModes(config goreleaserConfig) error {
 		"./completions/updex.zsh":  "/usr/share/zsh/site-functions/_updex",
 		"./manpages/updex.1.gz":    "/usr/share/man/man1/updex.1.gz",
 	}
+	destinations := make(map[string]struct{}, len(remaining))
+	for _, dst := range remaining {
+		destinations[dst] = struct{}{}
+	}
 	for _, content := range config.Nfpms[0].Contents {
 		if !strings.HasPrefix(content.Src, "./completions/") && !strings.HasPrefix(content.Src, "./manpages/") {
+			if _, ok := destinations[path.Clean(content.Dst)]; ok {
+				return fmt.Errorf("nfpms.contents has an unexpected entry with src %q for dst %q", content.Src, content.Dst)
+			}
 			continue
 		}
 		wantDst, ok := remaining[content.Src]
@@ -93,6 +101,17 @@ nfpms:
 			extra.Dst = "/usr/share/nushell/completions/updex.nu"
 			cfg.Nfpms[0].Contents = append(cfg.Nfpms[0].Contents, extra)
 		}, wantErr: `unexpected or duplicate src "./completions/updex.nu"`},
+		{name: "other source for a destination", change: func(cfg *goreleaserConfig) {
+			extra := cfg.Nfpms[0].Contents[3]
+			extra.Src = "./dist/updex.1.gz"
+			cfg.Nfpms[0].Contents = append(cfg.Nfpms[0].Contents, extra)
+		}, wantErr: `unexpected entry with src "./dist/updex.1.gz" for dst "/usr/share/man/man1/updex.1.gz"`},
+		{name: "other source for an unclean destination", change: func(cfg *goreleaserConfig) {
+			extra := cfg.Nfpms[0].Contents[0]
+			extra.Src = "./dist/updex.bash"
+			extra.Dst = "/etc/bash_completion.d/./updex"
+			cfg.Nfpms[0].Contents = append(cfg.Nfpms[0].Contents, extra)
+		}, wantErr: `unexpected entry with src "./dist/updex.bash" for dst "/etc/bash_completion.d/./updex"`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

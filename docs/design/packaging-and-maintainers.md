@@ -151,13 +151,16 @@ The `frostyard-updex` package ships these files, all mode 0644 in the
 | `scripts/manpages.sh` | `manpages/updex.1.gz` | `/usr/share/man/man1/updex.1.gz` |
 
 The hooks write the files with the mode that the build umask gives (0600
-under umask 0077), and a package without a mode copies that mode, so a
-user other than root could not read them (updex#553). Each of the 4
-`nfpms.contents` entries in `.goreleaser.yaml` therefore sets
+under umask 0077). For an entry without `file_info.mode`, nfpm takes the
+source file's mode and clears only the bits of its `umask` option (`0o002`
+when unset, as in updex). A 0600 file therefore stays 0600, so a user other
+than root could not read the files built under umask 0077 (updex#553). Each of
+the 4 `nfpms.contents` entries in `.goreleaser.yaml` therefore sets
 `file_info.mode: 0644`, as the unit entries do.
 `updex/packaging_modes_contract_test.go` fails when an entry under
-`./completions/` or `./manpages/` has another mode, or when the set of these
-entries is not exactly the 4 above.
+`./completions/` or `./manpages/` has another mode, when the set of these
+entries is not exactly the 4 above, or when an entry with another source
+installs to 1 of the 4 destinations.
 
 ## Auto-update units
 
