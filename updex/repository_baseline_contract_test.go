@@ -12,10 +12,11 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// This file pins the repository baseline of frostyard/core ADR-0071
-// (docs/specs/repository-baseline.md, rows B1 to B16) for updex. There is one
-// test per row, each naming the row it pins, so a pull request that drops a
-// baseline artifact fails the unit tests instead of a fleet audit.
+// This file pins rows of the repository baseline of frostyard/core ADR-0071
+// (docs/specs/repository-baseline.md, rows B1 to B20) for updex. There is one
+// repository test per pinned row, each naming its row, so a pull request
+// that drops a pinned artifact fails the unit tests instead of a fleet audit.
+// makefile_lint_version_contract_test.go pins row B11.
 
 // repositoryFile returns the absolute path of a repository file, given a
 // slash-separated path relative to the repository root. The package's tests

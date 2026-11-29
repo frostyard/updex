@@ -22,10 +22,11 @@ Edit only the canonical paths; keep content tool-agnostic.
 ## Skills (follow these for common tasks)
 
 Step-by-step procedures live in [.agents/skills/](.agents/skills/); follow
-them rather than improvising, whichever agent you are. The three
-`frostyard-*` skills below are synced from frostyard/core (each directory
-carries a `.synced-from-core` marker) — edit them in core, never locally,
-per [core ADR-0026](https://github.com/frostyard/core/blob/main/docs/adr/0026-distribute-core-skills-via-sync-prs.md);
+them rather than improvising, whichever agent you are. The three skills
+below cover common tasks. Every skill folder under `.agents/skills/` with
+a `.synced-from-core` marker (including the three below) is synced from
+frostyard/core — edit those skills in core, never locally, per
+[core ADR-0026](https://github.com/frostyard/core/blob/main/docs/adr/0026-distribute-core-skills-via-sync-prs.md);
 repo-specific guidance belongs in this file or `docs/`:
 
 - **Structuring, building, testing, or releasing this repo the frostyard Go
@@ -253,7 +254,8 @@ the pull request instead of GoReleaser at tag time (skipped under `-short`).
 The 4 `nfpms.contents` entries for the shell completions and the man page
 set `file_info.mode: 0644`, so the packaged modes do not follow the build
 umask (updex#553); `updex/packaging_modes_contract_test.go` pins exactly
-those 4 src/dst pairs and their mode.
+those 4 src/dst pairs and their mode, and checks that no other entry
+installs to 1 of those 4 destinations.
 
 `scripts/units.sh` is the third GoReleaser `before.hooks` generator, after
 `completions.sh` and `manpages.sh`. It runs the hidden `updex-cli units
@@ -1374,10 +1376,12 @@ statuses `codecov.yml` describes are pending onboarding and not required
 checks. The whole loop — declare, review, gate,
 learn, observe — is described in
 [docs/design/quality-loop.md](docs/design/quality-loop.md).
-`updex/repository_baseline_contract_test.go` pins the repository baseline
-(frostyard/core ADR-0071, rows B1 to B16) the same way: one test per row, each
-naming its row, so a missing `AGENTS.md`, a dropped `ci:` prerequisite or a
-removed `SECURITY.md` fails the unit tests on the pull request that does it.
+`updex/repository_baseline_contract_test.go` pins testable rows of the
+repository baseline (frostyard/core ADR-0071, rows B1 to B20) the same way:
+one repository test per pinned row, each naming its row, so a missing
+`AGENTS.md`, a dropped `ci:` prerequisite or a removed `SECURITY.md` fails
+the unit tests on the pull request that does it.
+`updex/makefile_lint_version_contract_test.go` pins row B11.
 
 ## Org-wide decisions
 
