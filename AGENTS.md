@@ -255,7 +255,10 @@ The 4 `nfpms.contents` entries for the shell completions and the man page
 set `file_info.mode: 0644`, so the packaged modes do not follow the build
 umask (updex#553); `updex/packaging_modes_contract_test.go` pins exactly
 those 4 src/dst pairs and their mode, and checks that no other entry
-installs to 1 of those 4 destinations.
+installs to 1 of those 4 destinations. A non-empty
+`nfpms[0].overrides.<format>.contents` replaces the whole list for that
+format (GoReleaser merges overrides with mergo `WithOverride`), so the test
+applies the same rule to each such override list.
 
 `scripts/units.sh` is the third GoReleaser `before.hooks` generator, after
 `completions.sh` and `manpages.sh`. It runs the hidden `updex-cli units
@@ -1377,8 +1380,9 @@ checks. The whole loop — declare, review, gate,
 learn, observe — is described in
 [docs/design/quality-loop.md](docs/design/quality-loop.md).
 `updex/repository_baseline_contract_test.go` pins testable rows of the
-repository baseline (frostyard/core ADR-0071, rows B1 to B20) the same way:
-one repository test per pinned row, each naming its row, so a missing
+repository baseline (frostyard/core ADR-0071, the rows of core's
+`docs/specs/repository-baseline.md`) the same way:
+at least 1 repository test per pinned row, each naming its row, so a missing
 `AGENTS.md`, a dropped `ci:` prerequisite or a removed `SECURITY.md` fails
 the unit tests on the pull request that does it.
 `updex/makefile_lint_version_contract_test.go` pins row B11.

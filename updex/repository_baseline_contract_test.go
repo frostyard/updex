@@ -13,8 +13,8 @@ import (
 )
 
 // This file pins rows of the repository baseline of frostyard/core ADR-0071
-// (docs/specs/repository-baseline.md, rows B1 to B20) for updex. There is one
-// repository test per pinned row, each naming its row, so a pull request
+// (the rows of core's docs/specs/repository-baseline.md) for updex. There is
+// at least 1 repository test per pinned row, each naming its row, so a pull request
 // that drops a pinned artifact fails the unit tests instead of a fleet audit.
 // makefile_lint_version_contract_test.go pins row B11.
 

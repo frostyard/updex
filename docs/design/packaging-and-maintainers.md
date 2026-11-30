@@ -153,14 +153,22 @@ The `frostyard-updex` package ships these files, all mode 0644 in the
 The hooks write the files with the mode that the build umask gives (0600
 under umask 0077). For an entry without `file_info.mode`, nfpm takes the
 source file's mode and clears only the bits of its `umask` option (`0o002`
-when unset, as in updex). A 0600 file therefore stays 0600, so a user other
-than root could not read the files built under umask 0077 (updex#553). Each of
+when unset, as in updex); this rule was read from nfpm v2.49.0
+(`files/files.go`, `nfpm.go`), and the release action takes GoReleaser Pro
+`~> v2`, so a later nfpm can change it. A 0600 file therefore stays 0600,
+so a user other than root could not read the files built under umask 0077
+(updex#553). Each of
 the 4 `nfpms.contents` entries in `.goreleaser.yaml` therefore sets
 `file_info.mode: 0644`, as the unit entries do.
 `updex/packaging_modes_contract_test.go` fails when an entry under
 `./completions/` or `./manpages/` has another mode, when the set of these
 entries is not exactly the 4 above, or when an entry with another source
-installs to 1 of the 4 destinations.
+installs to 1 of the 4 destinations. A non-empty
+`nfpms[0].overrides.<format>.contents` list replaces the whole
+`nfpms[0].contents` list for that format (GoReleaser's `mergeOverrides`
+merges with mergo `WithOverride`, which replaces a slice), so the test applies
+the same rule to each such override list: it must also hold exactly the 4
+entries at 0644. Today the overrides hold only `dependencies`.
 
 ## Auto-update units
 
