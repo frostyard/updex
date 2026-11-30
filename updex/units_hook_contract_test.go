@@ -293,19 +293,24 @@ func assertBootDoesNotWaitForSuiteSwitch(t *testing.T, units map[string]string) 
 	}
 }
 
-// goreleaserConfig is the part of .goreleaser.yaml the units contract reads.
+type nfpmContent struct {
+	Src      string `yaml:"src"`
+	Dst      string `yaml:"dst"`
+	FileInfo struct {
+		Mode string `yaml:"mode"`
+	} `yaml:"file_info"`
+}
+
+// goreleaserConfig is the part of .goreleaser.yaml the packaging contracts read.
 type goreleaserConfig struct {
 	Before struct {
 		Hooks []string `yaml:"hooks"`
 	} `yaml:"before"`
 	Nfpms []struct {
-		Contents []struct {
-			Src      string `yaml:"src"`
-			Dst      string `yaml:"dst"`
-			FileInfo struct {
-				Mode string `yaml:"mode"`
-			} `yaml:"file_info"`
-		} `yaml:"contents"`
+		Contents  []nfpmContent `yaml:"contents"`
+		Overrides map[string]struct {
+			Contents []nfpmContent `yaml:"contents"`
+		} `yaml:"overrides"`
 	} `yaml:"nfpms"`
 }
 
