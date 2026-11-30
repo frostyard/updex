@@ -558,10 +558,14 @@ func runFeaturesCheck(cmd *cobra.Command, args []string) error {
 
 	table := newTextTable(out)
 	table.Rowf("FEATURE\tCOMPONENT\tCURRENT\tRUNNING\tLINKED\tNEWEST\tUPDATE\n")
+	var inactive []featureInactive
 	var pending []updex.PendingActivation
 	var needsImage []string
 	nextBoot := ""
 	for _, fr := range results {
+		if len(fr.Inactive) > 0 {
+			inactive = append(inactive, featureInactive{feature: fr.Feature, inactive: fr.Inactive})
+		}
 		for _, r := range fr.Results {
 			if r.NeedsImage != "" {
 				needsImage = append(needsImage, fmt.Sprintf("%s (%s)", r.Component, r.NeedsImage))
@@ -601,12 +605,6 @@ func runFeaturesCheck(cmd *cobra.Command, args []string) error {
 
 	// See runFeaturesUpdate: the SDK error and the output error are reported
 	// together so neither is lost.
-	var inactive []featureInactive
-	for _, fr := range results {
-		if len(fr.Inactive) > 0 {
-			inactive = append(inactive, featureInactive{feature: fr.Feature, inactive: fr.Inactive})
-		}
-	}
 	return errors.Join(err, table.Flush(), writeInactive(out, inactive), writePendingReboot(out, pending), writeNeedsImage(out, needsImage, nextBoot))
 }
 
