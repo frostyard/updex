@@ -1,0 +1,97 @@
+# Changelog fragments
+
+`updex` has one advisory release-note stream: `stable`. A fragment records a
+shipped behavior change, interface change or upgrade requirement for the
+people who install and run `updex`. It does not replace `svu`, `make bump`, the
+rolling `dev` release, packaging, provenance or APT publication.
+
+## Grammar
+
+One UTF-8 Markdown file per affected stream per pull request, directly in this
+directory. Name it `<topic>-<8-hex>.md`: a lowercase topic of letters and
+digits joined by hyphens, then a stable random 8-hex suffix chosen when the
+work starts. Keep the filename through rebases. The suffix separates
+same-topic pull requests. A duplicate suffix in one stream fails validation.
+
+```markdown
+### Changed
+- `features update` now reports a skipped source once, without a failure.
+- **Run `updex features update` again after upgrading if a source was skipped.**
+```
+
+Use at least one of `### Added`, `### Changed`, `### Deprecated`,
+`### Removed`, `### Fixed` or `### Security`. Each group appears at most once
+and has at least one single-line `- ` bullet. Other headings, empty bullets,
+continuation lines and the placeholder tokens `TODO`, `TBD`, `FIXME` and
+`XXX` are rejected. Blank lines are allowed. Write the effect for the person
+using the product. A required upgrade action is its own bold imperative
+sentence ending with a period.
+
+Fragment paths and content are public. Keep agent names and handles out of
+both; use a role or a model id when attribution is needed. The owner and the
+cross-reviewer check wording, accuracy, upgrade actions and public
+attribution.
+
+## Presence and exemptions
+
+An in-scope change needs a fragment. For a change without user-visible impact,
+only a repository owner or designated maintainer may apply `no-changelog`;
+record one sentence of rationale in the pull request. The same rule covers
+Dependabot and other automation. No author or bot is exempt by identity. A
+user-visible bot change that cannot carry a fragment moves to a reviewed
+replacement pull request.
+
+The manifest in `.github/changelog.json` names the `stable` stream and the
+paths whose changes need a note. Local runs without pull-request metadata
+leave an otherwise missing fragment unclassified; a merge-queue run validates
+the combined tree and release invariants without assuming a pull-request label
+list. The checker validates any supplied fragment even when `no-changelog` is
+present.
+
+## Check and render
+
+The tool uses the Node version pinned by `mise.toml`, the standard library and
+Git subprocesses only. Both modes are read-only unless an output path is
+given.
+
+```bash
+# Advisory pull-request check; missing/exempt/out-of-scope findings exit 0.
+node scripts/changelog.mjs check \
+  --manifest .github/changelog.json \
+  --base "$BASE" --head "$HEAD" \
+  --event pull_request \
+  --labels-json '["no-changelog"]' \
+  --strict
+
+# Release preview; never tags, pushes or publishes.
+node scripts/changelog.mjs render \
+  --manifest .github/changelog.json \
+  --stream stable \
+  --base v2.4.1 --end HEAD \
+  --version 2.5.0 --date 2026-12-01 \
+  --output /tmp/updex-release-notes.md \
+  --manifest-output /tmp/updex-release-notes.json
+```
+
+`check` counts missing, invalid, exempt, out-of-scope and unclassified changes
+and prints file/line diagnostics. `render` validates the supplied fragments,
+orders consumed paths by first inclusion on the first-parent main history and
+then by path, and writes deterministic Markdown plus the consumed-path
+manifest. An empty range renders an empty file; the release job then keeps the
+generated notes. The caller, not this tool, creates tags, publishes releases or
+removes fragments.
+
+`make test-changelog` runs the strict fixture suite. `make changelog-check`
+runs the strict local check against `BASE`. `make ci` runs the same checker in
+advisory mode so a policy finding never changes an existing required result.
+`.github/workflows/changelog.yml` runs the read-only advisory job on pull
+requests and merge groups; it is not a required status.
+
+## Release selection
+
+`.github/workflows/release.yml` asks `scripts/release-notes.sh` for the notes
+argument only on a stable `vX.Y.Z` tag with a previous reachable stable tag.
+A populated, valid render adds `--release-notes=<file>`; an empty or invalid
+preview leaves the GoReleaser `release --clean` arguments unchanged, so the
+generated notes remain the fallback. The script never creates a tag, pushes,
+publishes or reads credentials.

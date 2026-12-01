@@ -327,6 +327,23 @@ wrong release, and an svu build with no `GitVersion:` line), and pins
 (clean main passes; another branch, a detached HEAD, an unpushed commit, and a
 HEAD behind `origin/main` fail).
 
+### Changelog fragments (advisory pilot)
+
+`updex` has one opt-in stable release-note stream in `changelog.d/`. The
+filename and heading grammar, the public-text rule (no agent names or handles),
+and the owner-only `no-changelog` exemption are in
+[`changelog.d/README.md`](changelog.d/README.md). A change in the declared
+scope needs a fragment; no author or bot is exempt by identity. The
+`.github/workflows/changelog.yml` check is read-only and advisory, never a
+required status, and runs on pull requests and merge groups. `make ci` runs the
+same checker in advisory mode so a policy finding cannot change an existing
+required result; `make test-changelog` runs the strict fixtures and
+`make changelog-check BASE=<ref>` the strict local check. On a stable tag,
+`scripts/release-notes.sh` may add `--release-notes` from a populated, valid
+render; an empty or invalid preview keeps the existing generated notes, and
+`svu`, `make bump`, the rolling `dev` release, packaging, provenance and APT
+publication are unchanged.
+
 ## Releases and dependencies
 
 Facts for hygiene work (`~/.pi/agent/skills/repo-hygiene/SKILL.md`); the

@@ -20,6 +20,9 @@ closes. -->
       amd64/arm64 builds
 - [ ] CLI/e2e changes: `go test -v ./cmd/updex ./tests/e2e/...` green
 - [ ] New or changed behavior has focused tests, including failure paths
+- [ ] Changelog: a fragment was added for a user-visible change, or an owner
+      applied `no-changelog` with a one-sentence rationale (advisory, not a
+      required status)
 
 ## Risk tier
 
