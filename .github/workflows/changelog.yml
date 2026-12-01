@@ -1,7 +1,7 @@
-# Advisory changelog-fragment check (pilot). Not a required status. It uses
-# read-only contents, never checks out pull-request target code, and runs no
-# pull-request data in a shell. It runs on the merge queue too, where the
-# payload has no per-PR label list; the checker validates the combined tree.
+# Advisory changelog-fragment check (opt-in pilot). The job is not a required
+# status, uses read-only contents, checks out no pull-request target code, and
+# runs no user data in a shell. It also runs on merge groups so a queue entry
+# validates its combined fragment tree without assuming a pull-request label.
 name: Changelog advisory
 
 on:
@@ -13,12 +13,24 @@ on:
 permissions: {}
 
 concurrency:
-  group: changelog-${{ github.event.pull_request.number || github.run_id }}
+  # Keep label-only runs in their own group: an unrelated label must not cancel
+  # a meaningful opened/synchronize/reopened check for the same pull request.
+  group: changelog-${{ github.event.pull_request.number || github.run_id }}-${{ github.event.action || 'merge-group' }}
   cancel-in-progress: true
 
 jobs:
   changelog:
     name: Changelog advisory
+    # Filter labels at the job level. Adding ready-for-human must settle as a
+    # skipped job with no runner, not start an advisory check. Merge groups
+    # have no pull-request label list.
+    if: >-
+      github.event_name == 'merge_group' ||
+      github.event.action == 'opened' ||
+      github.event.action == 'synchronize' ||
+      github.event.action == 'reopened' ||
+      ((github.event.action == 'labeled' || github.event.action == 'unlabeled') &&
+       github.event.label.name == 'no-changelog')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

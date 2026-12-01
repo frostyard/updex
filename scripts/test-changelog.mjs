@@ -37,6 +37,22 @@ function git(root, ...args) {
   });
 }
 
+function gitAt(root, date, ...args) {
+  return execFileSync("git", ["-C", root, ...args], {
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: "Fixture",
+      GIT_AUTHOR_EMAIL: "fixture@example.test",
+      GIT_AUTHOR_DATE: date,
+      GIT_COMMITTER_NAME: "Fixture",
+      GIT_COMMITTER_EMAIL: "fixture@example.test",
+      GIT_COMMITTER_DATE: date,
+      GIT_CONFIG_NOSYSTEM: "1",
+    },
+  });
+}
+
 function write(root, relative, text) {
   const path = join(root, relative);
   mkdirSync(dirname(path), { recursive: true });
@@ -78,6 +94,13 @@ function commit(root, message, files) {
   git(root, "add", "-A");
   git(root, "commit", "-q", "-m", message);
   return git(root, "rev-parse", "HEAD").trim();
+}
+
+function commitAt(root, date, message, files) {
+  for (const [relative, text] of Object.entries(files)) write(root, relative, text);
+  gitAt(root, date, "add", "-A");
+  gitAt(root, date, "commit", "-q", "-m", message);
+  return gitAt(root, date, "rev-parse", "HEAD").trim();
 }
 
 function fragment(heading = "Changed", bullet = "A user-visible change.") {
@@ -530,7 +553,9 @@ function releaseRepo() {
   const repo1 = newRepo();
   mkdirSync(join(repo1.root, "scripts"), { recursive: true });
   copyFileSync(join(repo, "scripts/changelog.mjs"), join(repo1.root, "scripts/changelog.mjs"));
-  return repo1;
+  git(repo1.root, "add", "-A");
+  git(repo1.root, "commit", "-q", "-m", "fixture helper");
+  return { ...repo1, base: git(repo1.root, "rev-parse", "HEAD").trim() };
 }
 
 test("release-notes.sh emits an argument only for a populated stable range", () => {
@@ -586,4 +611,110 @@ test("release-notes.sh keeps generated notes for an invalid fragment", () => {
   assert.equal(completed.status, 0, completed.stderr);
   assert.equal(completed.stdout, "");
   assert.match(completed.stderr, /generated notes remain/);
+});
+
+
+test("release selector skips prereleases and unrelated newer tags", () => {
+  const repo1 = releaseRepo();
+  git(repo1.root, "tag", "v1.0.0");
+  const stableBase = git(repo1.root, "rev-parse", "v1.0.0^{commit}").trim();
+  git(repo1.root, "checkout", "-q", "-b", "unrelated");
+  commit(repo1.root, "feat: unrelated side work", { "docs/side.md": "side\n" });
+  gitAt(repo1.root, "2025-12-31T00:00:00Z", "tag", "-a", "v9.0.0", "-m", "unrelated");
+  git(repo1.root, "checkout", "-q", "main");
+  commit(repo1.root, "feat: prerelease note", {
+    "src/a.js": "one\n",
+    "changelog.d/release-11111111.md": "### Changed\n- A stable change.\n",
+  });
+  gitAt(repo1.root, "2026-01-01T00:00:00Z", "tag", "-a", "v1.1.0-rc1", "-m", "prerelease");
+  const target = commitAt(repo1.root, "2026-01-03T00:00:00Z", "feat: stable target", {
+    "src/b.js": "two\n",
+  });
+  gitAt(repo1.root, "2026-01-02T03:04:05Z", "tag", "-a", "v1.1.0", "-m", "release");
+
+  const out = join(repo1.root, "out");
+  const scriptPath = join(repo, "scripts", "release-notes.sh");
+  const first = spawnSync(
+    "sh",
+    [scriptPath, ".github/changelog.json", "stable", "v1.1.0", target, out],
+    { cwd: repo1.root, encoding: "utf8" }
+  );
+  assert.equal(first.status, 0, first.stderr);
+  assert.match(first.stdout, /^ --release-notes=/, first.stderr);
+  const manifest = JSON.parse(readFileSync(join(out, "curated-release-notes.json"), "utf8"));
+  assert.equal(manifest.base, stableBase);
+  const notes = readFileSync(join(out, "curated-release-notes.md"), "utf8");
+  assert.match(notes, /^## 1\.1\.0 — 2026-01-02$/m);
+
+  const second = spawnSync(
+    "sh",
+    [scriptPath, ".github/changelog.json", "stable", "v1.1.0", target, out],
+    { cwd: repo1.root, encoding: "utf8" }
+  );
+  assert.equal(second.status, 0, second.stderr);
+  assert.equal(readFileSync(join(out, "curated-release-notes.md"), "utf8"), notes);
+});
+
+test("release selector uses the target commit date for a lightweight tag", () => {
+  const repo1 = releaseRepo();
+  git(repo1.root, "tag", "v1.0.0");
+  const target = commitAt(repo1.root, "2026-02-03T04:05:06Z", "feat: lightweight target", {
+    "src/a.js": "one\n",
+    "changelog.d/release-22222222.md": "### Fixed\n- A stable fix.\n",
+  });
+  git(repo1.root, "tag", "v1.1.0");
+  const out = join(repo1.root, "out");
+  const scriptPath = join(repo, "scripts", "release-notes.sh");
+  const completed = spawnSync(
+    "sh",
+    [scriptPath, ".github/changelog.json", "stable", "v1.1.0", target, out],
+    { cwd: repo1.root, encoding: "utf8" }
+  );
+  assert.equal(completed.status, 0, completed.stderr);
+  assert.match(readFileSync(join(out, "curated-release-notes.md"), "utf8"), /^## 1\.1\.0 — 2026-02-03$/m);
+});
+
+test("release selector falls back without partial args on output or tool errors", () => {
+  const repo1 = releaseRepo();
+  git(repo1.root, "tag", "v1.0.0");
+  const target = commitAt(repo1.root, "2026-03-04T05:06:07Z", "feat: selector target", {
+    "src/a.js": "one\n",
+    "changelog.d/release-33333333.md": "### Added\n- A stable addition.\n",
+  });
+  git(repo1.root, "tag", "v1.1.0");
+  const scriptPath = join(repo, "scripts", "release-notes.sh");
+  const blocked = join(repo1.root, "not-a-directory");
+  writeFileSync(blocked, "x\n");
+  const outputFailure = spawnSync(
+    "sh",
+    [scriptPath, ".github/changelog.json", "stable", "v1.1.0", target, blocked],
+    { cwd: repo1.root, encoding: "utf8" }
+  );
+  assert.equal(outputFailure.status, 0, outputFailure.stderr);
+  assert.equal(outputFailure.stdout, "");
+  assert.match(outputFailure.stderr, /output directory unavailable/);
+
+  const noNode = spawnSync(
+    "sh",
+    [scriptPath, ".github/changelog.json", "stable", "v1.1.0", target, join(repo1.root, "out")],
+    { cwd: repo1.root, encoding: "utf8", env: { ...process.env, PATH: "/usr/bin:/bin" } }
+  );
+  assert.equal(noNode.status, 0, noNode.stderr);
+  assert.equal(noNode.stdout, "");
+  assert.match(noNode.stderr, /node is unavailable/);
+
+  const workflow = readFileSync(join(repo, ".github/workflows/release.yml"), "utf8");
+  assert.match(workflow, /if ! extra=\$\(scripts\/release-notes\.sh/);
+  assert.match(workflow, /then\n\s+extra=\n\s+fi/);
+  assert.match(workflow, /args: release --clean\$\{\{ steps\.notes\.outputs\.extra \}\}/);
+});
+
+
+test("advisory workflow limits label events and keeps meaningful checks", () => {
+  const workflow = readFileSync(join(repo, ".github/workflows/changelog.yml"), "utf8");
+  assert.match(workflow, /types: \[opened, synchronize, reopened, labeled, unlabeled\]/);
+  assert.match(workflow, /merge_group:\s*\n\s*types: \[checks_requested\]/);
+  assert.match(workflow, /github\.event\.action == 'opened'/);
+  assert.match(workflow, /github\.event\.label\.name == 'no-changelog'/);
+  assert.match(workflow, /group: changelog-.*github\.event\.action/);
 });

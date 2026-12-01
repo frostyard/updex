@@ -27,19 +27,49 @@ target=$(git rev-parse --verify "${sha}^{commit}" 2>/dev/null || true)
 parent=$(git rev-parse --verify "${target}^" 2>/dev/null || true)
 [ -n "$parent" ] || exit 0
 
-previous=$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$parent" 2>/dev/null || true)
-printf '%s\n' "$previous" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || exit 0
+# Choose the highest exact stable tag reachable from the target's parent.
+# git describe would stop at an intervening prerelease, and an unrelated
+# newer tag is not reachable, so neither can displace the previous release.
+previous=""
+while IFS= read -r candidate; do
+  [ -n "$candidate" ] || continue
+  printf '%s\n' "$candidate" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || continue
+  previous=$candidate
+  break
+done <<EOF
+$(git tag --merged "$parent" --list 'v*' --sort=-v:refname 2>/dev/null || true)
+EOF
+[ -n "$previous" ] || exit 0
+
+# The heading date comes from the target object, not the runner clock:
+# an annotated tag's tagger date, otherwise the target commit's committer
+# date, normalized to UTC. A rerun of the same target renders the same date.
+if [ "$(git cat-file -t "refs/tags/$tag" 2>/dev/null || true)" = "tag" ]; then
+  target_date=$(git for-each-ref --format='%(taggerdate:iso-strict)' "refs/tags/$tag" 2>/dev/null || true)
+else
+  target_date=$(git show -s --format=%cI "$target" 2>/dev/null || true)
+fi
+[ -n "$target_date" ] || exit 0
+release_date=$(date -u -d "$target_date" +%F 2>/dev/null || true)
+[ -n "$release_date" ] || exit 0
 
 notes="$out_dir/curated-release-notes.md"
 manifest_out="$out_dir/curated-release-notes.json"
-mkdir -p "$out_dir"
+if ! mkdir -p "$out_dir"; then
+  echo "release-notes: output directory unavailable; generated notes remain" >&2
+  exit 0
+fi
+if ! command -v node >/dev/null 2>&1; then
+  echo "release-notes: node is unavailable; generated notes remain" >&2
+  exit 0
+fi
 if node scripts/changelog.mjs render \
   --manifest "$manifest" \
   --stream "$stream" \
   --base "$previous" \
   --end "$target" \
   --version "${tag#v}" \
-  --date "$(date -u +%F)" \
+  --date "$release_date" \
   --output "$notes" \
   --manifest-output "$manifest_out"; then
   if [ -s "$notes" ]; then

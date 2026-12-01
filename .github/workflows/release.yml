@@ -37,7 +37,9 @@ jobs:
       - name: Select curated release notes
         id: notes
         run: |
-          extra=$(scripts/release-notes.sh .github/changelog.json stable "$GITHUB_REF_NAME" "$GITHUB_SHA" "$RUNNER_TEMP")
+          if ! extra=$(scripts/release-notes.sh .github/changelog.json stable "$GITHUB_REF_NAME" "$GITHUB_SHA" "$RUNNER_TEMP"); then
+            extra=
+          fi
           printf 'extra=%s\n' "$extra" >> "$GITHUB_OUTPUT"
       # More assembly might be required: Docker logins, GPG, etc.
       # It all depends on your needs.

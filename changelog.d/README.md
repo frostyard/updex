@@ -90,13 +90,26 @@ removes fragments.
 runs the strict local check against `BASE`. `make ci` runs the same checker in
 advisory mode so a policy finding never changes an existing required result.
 `.github/workflows/changelog.yml` runs the read-only advisory job on pull
-requests and merge groups; it is not a required status.
+requests and merge groups; it is not a required status. Its job-level guard
+runs `opened`, `synchronize` and `reopened` normally, runs `labeled` and
+`unlabeled` only for the exact `no-changelog` label, and validates a merge
+group from its combined base and head. An unrelated label such as
+`ready-for-human` settles as a skipped job with no runner, and the concurrency
+group includes the event action so that label-only run cannot cancel a
+meaningful check. If a runner-free skipped run still races label triage,
+report it before changing rules or adding a required status.
 
 ## Release selection
 
 `.github/workflows/release.yml` asks `scripts/release-notes.sh` for the notes
 argument only on a stable `vX.Y.Z` tag with a previous reachable stable tag.
 A populated, valid render adds `--release-notes=<file>`; an empty or invalid
-preview leaves the GoReleaser `release --clean` arguments unchanged, so the
-generated notes remain the fallback. The script never creates a tag, pushes,
-publishes or reads credentials.
+preview, an unavailable output directory or a missing tool leaves the
+GoReleaser `release --clean` arguments unchanged, so the generated notes
+remain the fallback and no partial argument is emitted. The selector takes the
+previous exact `vMAJOR.MINOR.PATCH` tag reachable from the target's parent,
+skipping prereleases and unrelated newer tags. The dated heading uses the
+target annotated tag's date, or the target commit's committer date when the
+tag is lightweight, normalized to UTC; rerunning the same target therefore
+renders the same Markdown. The script never creates a tag, pushes, publishes
+or reads credentials.
