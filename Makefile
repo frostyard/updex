@@ -1,4 +1,4 @@
-.PHONY: all build clean fmt lint lint-version-check svu-version-check bump-main-check test test-cover coverage-check test-coverage-check test-docs-check units-check test-units-check tidy check verify-static verify corrections-check corrections-base ci install help
+.PHONY: all build clean fmt lint lint-version-check svu-version-check bump-main-check test test-cover coverage-check test-coverage-check test-docs-check units-check test-units-check tidy check verify-static verify corrections-check corrections-base changelog-advisory changelog-check test-changelog ci install help
 
 # Build variables
 VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
@@ -165,6 +165,21 @@ corrections-base:
 		echo "==> corrections: BASE $(BASE) predates the corrections gate; append-only comparison skipped"; \
 	fi
 
+## changelog-advisory: Print advisory fragment findings without failing the gate
+changelog-advisory:
+	@if [ -n "$(BASE)" ] && [ -f .github/changelog.json ]; then \
+		node scripts/changelog.mjs check --manifest .github/changelog.json --base "$(BASE)" --head HEAD --event local --advisory || echo "changelog: advisory check failed (non-gating)"; \
+	else echo "changelog: no BASE or no manifest; advisory check skipped"; fi
+
+## changelog-check: Strict local fragment check against BASE
+changelog-check:
+	@if [ -z "$(BASE)" ]; then echo "changelog-check requires BASE=<ref>"; exit 2; fi
+	node scripts/changelog.mjs check --manifest .github/changelog.json --base "$(BASE)" --head HEAD --event local --strict
+
+## test-changelog: Run the strict changelog fixture suite
+test-changelog:
+	node --test scripts/test-changelog.mjs
+
 ## tidy: Tidy go modules
 tidy:
 	$(GO) mod tidy
@@ -204,6 +219,12 @@ ci: verify
 	$(MAKE) --no-print-directory corrections-check
 	@echo "==> corrections: append-only against BASE"
 	$(MAKE) --no-print-directory corrections-base
+	@echo "==> changelog fragments (advisory)"
+	$(MAKE) --no-print-directory changelog-advisory
+	@echo "==> changelog fixtures (strict, non-blocking)"
+	@if $(MAKE) --no-print-directory test-changelog; then \
+		echo "changelog fixtures passed"; \
+	else echo "changelog fixtures FAILED (non-blocking; see output)"; fi
 	@echo "==> unit tests with coverage"
 	$(GO) test -v $$($(GO) list ./... | grep -v '/tests/e2e$$') -coverprofile=coverage.out -covermode=atomic
 	@echo "==> coverage floor"

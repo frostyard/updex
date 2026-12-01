@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-01",
+  "scope": "changelog",
+  "correction": "Run the strict changelog/selector fixture suite in the distinct advisory workflow with a non-blocking wrapper that prints and summarizes failures while keeping the job successful, and run the same strict suite from make ci as an explicitly reported non-blocking step; keep make test-changelog strict and the required Verify gate unchanged.",
+  "evidence": "frostyard/updex, cross-review of head 06cf1744af67, blocking finding: hosted CI never invoked the strict fixture suite that the correction records cite",
+  "promoted_to": "scripts/test-changelog.mjs"
+}

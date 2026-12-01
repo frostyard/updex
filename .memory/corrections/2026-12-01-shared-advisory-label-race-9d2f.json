@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-01",
+  "scope": "changelog",
+  "correction": "Carry the shared advisory workflow's job-level label filter: opened/synchronize/reopened and merge_group run, labeled/unlabeled run only for the exact no-changelog label, and concurrency includes the event action so an unrelated label cannot start a runner or cancel a meaningful check.",
+  "evidence": "bketelsen/agentic-template#25, owner check: ready-for-human made the advisory workflow queue and core triage remove the label; carried into updex",
+  "promoted_to": "scripts/test-changelog.mjs"
+}

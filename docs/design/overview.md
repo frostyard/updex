@@ -1532,6 +1532,21 @@ default-branch ref because tag runs use `refs/tags/<tag>`.
 `updex/release_workflow_contract_test.go` parses the workflow and pins that
 trigger-to-dispatch contract.
 
+The stable release notes can be curated from `changelog.d/` fragments. The
+`stable` stream is declared in `.github/changelog.json`; the grammar and the
+owner-only `no-changelog` exemption are in `changelog.d/README.md`. The
+read-only `.github/workflows/changelog.yml` is advisory and is not a required
+status: pull-request events carry labels, and a merge group uses its own base
+and head without assuming a per-PR label list. `scripts/changelog.mjs` checks
+missing, invalid, exempt, out-of-scope and unclassified changes and renders
+dated, ordered Markdown with a consumed-path manifest. `make ci` runs the
+checker in advisory mode, and `make test-changelog` runs the strict fixtures.
+On a stable tag, `scripts/release-notes.sh` adds `--release-notes` only for a
+populated, valid render from the previous reachable stable tag; an empty range
+or a render error leaves `release --clean` unchanged, so generated notes
+remain the fallback. `svu`, `make bump`, the rolling `dev` release, packaging,
+provenance and APT publication are unchanged.
+
 `.github/workflows/snapshot.yml` runs after successful `Tests` workflows on
 `main` and publishes a GoReleaser Pro nightly under the singleton `dev` tag.
 GoReleaser's `nightly.keep_single_release` deletes and recreates that release,
