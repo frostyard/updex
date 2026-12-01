@@ -3,9 +3,10 @@
 #
 # Usage: scripts/release-notes.sh MANIFEST STREAM TAG SHA OUT_DIR
 #
-# Prints a leading-space argument such as
-# " --release-notes=/tmp/curated.md" when a stable tag has a previous reachable
-# stable tag and a non-empty valid render. Prints nothing (exit 0) for an
+# Prints a bare argument such as "--release-notes=/tmp/curated.md" when a
+# stable tag has a previous reachable stable tag and a non-empty valid render.
+# The workflow inserts the separating space only when this output is present.
+# Prints nothing (exit 0) for an
 # unsupported tag, a missing previous tag, an empty render or any render error,
 # so the caller keeps the existing generated-notes path. It never creates a
 # tag, pushes, publishes or reads credentials.
@@ -73,7 +74,7 @@ if node scripts/changelog.mjs render \
   --output "$notes" \
   --manifest-output "$manifest_out"; then
   if [ -s "$notes" ]; then
-    printf ' --release-notes=%s\n' "$notes"
+    printf '%s\n' "--release-notes=$notes"
   fi
 else
   echo "release-notes: rendered notes were not used; generated notes remain" >&2

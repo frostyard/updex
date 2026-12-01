@@ -86,11 +86,15 @@ manifest. An empty range renders an empty file; the release job then keeps the
 generated notes. The caller, not this tool, creates tags, publishes releases or
 removes fragments.
 
-`make test-changelog` runs the strict fixture suite. `make changelog-check`
-runs the strict local check against `BASE`. `make ci` runs the same checker in
-advisory mode so a policy finding never changes an existing required result.
-`.github/workflows/changelog.yml` runs the read-only advisory job on pull
-requests and merge groups; it is not a required status. Its job-level guard
+`make test-changelog` is the strict local fixture gate. `make changelog-check`
+runs the strict local checker against `BASE`. `make ci` runs the checker in
+advisory mode and also runs the strict fixture suite as an explicitly reported
+non-blocking step, so neither a policy finding nor a fixture failure changes an
+existing required result. `.github/workflows/changelog.yml` runs the read-only
+advisory job on pull requests and merge groups; it is not a required status and
+runs `scripts/test-changelog-ci.sh`, which prints a fixture failure, writes it
+to the step summary and annotates it while keeping the job successful. Its
+job-level guard
 runs `opened`, `synchronize` and `reopened` normally, runs `labeled` and
 `unlabeled` only for the exact `no-changelog` label, and validates a merge
 group from its combined base and head. An unrelated label such as
@@ -103,7 +107,8 @@ report it before changing rules or adding a required status.
 
 `.github/workflows/release.yml` asks `scripts/release-notes.sh` for the notes
 argument only on a stable `vX.Y.Z` tag with a previous reachable stable tag.
-A populated, valid render adds `--release-notes=<file>`; an empty or invalid
+A populated, valid render emits the bare `--release-notes=<file>` token and the
+workflow inserts one separating space only then; an empty or invalid
 preview, an unavailable output directory or a missing tool leaves the
 GoReleaser `release --clean` arguments unchanged, so the generated notes
 remain the fallback and no partial argument is emitted. The selector takes the

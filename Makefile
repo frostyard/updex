@@ -221,6 +221,10 @@ ci: verify
 	$(MAKE) --no-print-directory corrections-base
 	@echo "==> changelog fragments (advisory)"
 	$(MAKE) --no-print-directory changelog-advisory
+	@echo "==> changelog fixtures (strict, non-blocking)"
+	@if $(MAKE) --no-print-directory test-changelog; then \
+		echo "changelog fixtures passed"; \
+	else echo "changelog fixtures FAILED (non-blocking; see output)"; fi
 	@echo "==> unit tests with coverage"
 	$(GO) test -v $$($(GO) list ./... | grep -v '/tests/e2e$$') -coverprofile=coverage.out -covermode=atomic
 	@echo "==> coverage floor"

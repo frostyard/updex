@@ -558,6 +558,16 @@ function releaseRepo() {
   return { ...repo1, base: git(repo1.root, "rev-parse", "HEAD").trim() };
 }
 
+function pathWithoutNode(root) {
+  const bin = join(root, "tools-without-node");
+  mkdirSync(bin, { recursive: true });
+  for (const tool of ["git", "grep", "mkdir", "date", "sh"]) {
+    const path = execFileSync("sh", ["-c", `command -v ${tool}`], { encoding: "utf8" }).trim();
+    symlinkSync(path, join(bin, tool));
+  }
+  return bin;
+}
+
 test("release-notes.sh emits an argument only for a populated stable range", () => {
   const repo1 = releaseRepo();
   git(repo1.root, "tag", "v1.0.0");
@@ -573,8 +583,9 @@ test("release-notes.sh emits an argument only for a populated stable range", () 
     { cwd: repo1.root, encoding: "utf8" }
   );
   assert.equal(populated.status, 0, populated.stderr);
-  assert.match(populated.stdout, /^ --release-notes=/);
-  assert.equal(`release --clean${populated.stdout.trimEnd()}`, `release --clean --release-notes=${join(repo1.root, "out/curated-release-notes.md")}`);
+  assert.match(populated.stdout, /^--release-notes=/);
+  const curated = populated.stdout.trimEnd();
+  assert.equal(`release --clean${curated ? ` ${curated}` : ""}`, `release --clean --release-notes=${join(repo1.root, "out/curated-release-notes.md")}`);
 
   const empty = spawnSync(
     "sh",
@@ -640,7 +651,7 @@ test("release selector skips prereleases and unrelated newer tags", () => {
     { cwd: repo1.root, encoding: "utf8" }
   );
   assert.equal(first.status, 0, first.stderr);
-  assert.match(first.stdout, /^ --release-notes=/, first.stderr);
+  assert.match(first.stdout, /^--release-notes=/, first.stderr);
   const manifest = JSON.parse(readFileSync(join(out, "curated-release-notes.json"), "utf8"));
   assert.equal(manifest.base, stableBase);
   const notes = readFileSync(join(out, "curated-release-notes.md"), "utf8");
@@ -697,7 +708,7 @@ test("release selector falls back without partial args on output or tool errors"
   const noNode = spawnSync(
     "sh",
     [scriptPath, ".github/changelog.json", "stable", "v1.1.0", target, join(repo1.root, "out")],
-    { cwd: repo1.root, encoding: "utf8", env: { ...process.env, PATH: "/usr/bin:/bin" } }
+    { cwd: repo1.root, encoding: "utf8", env: { ...process.env, PATH: pathWithoutNode(repo1.root) } }
   );
   assert.equal(noNode.status, 0, noNode.stderr);
   assert.equal(noNode.stdout, "");
@@ -706,7 +717,8 @@ test("release selector falls back without partial args on output or tool errors"
   const workflow = readFileSync(join(repo, ".github/workflows/release.yml"), "utf8");
   assert.match(workflow, /if ! extra=\$\(scripts\/release-notes\.sh/);
   assert.match(workflow, /then\n\s+extra=\n\s+fi/);
-  assert.match(workflow, /args: release --clean\$\{\{ steps\.notes\.outputs\.extra \}\}/);
+  assert.ok(workflow.includes("args: release --clean${{ steps.notes.outputs.extra != ''"));
+  assert.ok(workflow.includes("format(' {0}', steps.notes.outputs.extra)"));
 });
 
 
@@ -717,4 +729,32 @@ test("advisory workflow limits label events and keeps meaningful checks", () => 
   assert.match(workflow, /github\.event\.action == 'opened'/);
   assert.match(workflow, /github\.event\.label\.name == 'no-changelog'/);
   assert.match(workflow, /group: changelog-.*github\.event\.action/);
+  assert.match(workflow, /Run strict changelog fixtures \(advisory, non-blocking\)/);
+  assert.match(workflow, /scripts\/test-changelog-ci\.sh/);
+  const makefile = readFileSync(join(repo, "Makefile"), "utf8");
+  assert.match(makefile, /changelog fixtures \(strict, non-blocking\)/);
+  assert.match(makefile, /changelog fixtures FAILED \(non-blocking/);
+});
+
+test("hosted fixture wrapper reports a forced failure without failing", () => {
+  const directory = mkdtempSync(join(tmpdir(), "changelog-forced-failure-"));
+  temporary.push(directory);
+  const forced = join(directory, "forced.test.mjs");
+  writeFileSync(
+    forced,
+    'import assert from "node:assert/strict";\nimport { test } from "node:test";\ntest("forced", () => assert.fail("harmless forced fixture failure"));\n'
+  );
+  const log = join(directory, "fixtures.log");
+  const summary = join(directory, "summary.md");
+  const environment = { ...process.env, GITHUB_STEP_SUMMARY: summary };
+  delete environment.NODE_TEST_CONTEXT;
+  const completed = spawnSync(
+    "sh",
+    [join(repo, "scripts", "test-changelog-ci.sh"), forced, log],
+    { cwd: repo, encoding: "utf8", env: environment }
+  );
+  assert.equal(completed.status, 0, completed.stderr);
+  assert.match(completed.stdout, /harmless forced fixture failure/);
+  assert.match(completed.stdout, /::warning::Changelog fixture suite failed/);
+  assert.match(readFileSync(summary, "utf8"), /Changelog fixture suite failed \(advisory only\)/);
 });

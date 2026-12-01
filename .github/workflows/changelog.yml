@@ -45,6 +45,8 @@ jobs:
           install: true
           install_args: node
           cache: true
+      - name: Run strict changelog fixtures (advisory, non-blocking)
+        run: scripts/test-changelog-ci.sh scripts/test-changelog.mjs "$RUNNER_TEMP/changelog-fixtures.log"
       - name: Check changelog fragments
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
