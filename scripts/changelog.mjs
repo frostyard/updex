@@ -32,6 +32,24 @@ function fail(message) {
   throw new ChangelogError(message);
 }
 
+// Terminal diagnostics are single inert lines. Escape backslashes, control
+// characters and Unicode line separators; JSON mode keeps its own escaping.
+export function escapeTerminal(value) {
+  return String(value)
+    .replace(/\\/g, "\\\\")
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, (character) => {
+      const code = character.codePointAt(0);
+      if (code === 0x0a) return "\\n";
+      if (code === 0x0d) return "\\r";
+      if (code === 0x09) return "\\t";
+      return `\\x${code.toString(16).padStart(2, "0")}`;
+    });
+}
+
+export function comparePaths(left, right) {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
 function git(root, args) {
   try {
     return execFileSync("git", args, {
@@ -76,12 +94,33 @@ function isAncestor(root, ancestor, descendant) {
 function changedPaths(root, base, head) {
   const output = git(root, [
     "diff",
-    "--name-only",
+    "--name-status",
     "-z",
-    "--diff-filter=ACMR",
+    "--find-renames",
     `${base}...${head}`,
   ]);
-  return output.split("\0").filter(Boolean);
+  const tokens = output.split("\0").filter(Boolean);
+  const records = [];
+  for (let index = 0; index < tokens.length; index++) {
+    const status = tokens[index];
+    if (status.startsWith("R") || status.startsWith("C")) {
+      const from = tokens[++index];
+      const path = tokens[++index];
+      records.push({ status, path, from });
+    } else {
+      records.push({ status, path: tokens[++index], from: null });
+    }
+  }
+  return records;
+}
+
+function flattenChanged(records) {
+  const paths = [];
+  for (const record of records) {
+    if (record.from) paths.push(record.from);
+    paths.push(record.path);
+  }
+  return paths;
 }
 
 function treeEntries(root, commit, directory) {
@@ -290,7 +329,7 @@ function fragmentEntries(root, commit, stream) {
   return treeEntries(root, commit, stream.directory)
     .filter((entry) => entry.path.startsWith(`${stream.directory}/`))
     .filter((entry) => entry.path.endsWith(".md") && !RESERVED.has(basename(entry.path)))
-    .sort((a, b) => a.path.localeCompare(b.path));
+    .sort((a, b) => comparePaths(a.path, b.path));
 }
 
 function anyFragmentPath(streams, path) {
@@ -321,7 +360,8 @@ function parseLabels(values) {
 
 export function checkFragments({ root, manifest, base, head, labels, event }) {
   const streams = manifest.streams;
-  const changed = changedPaths(root, base, head);
+  const changedRecords = changedPaths(root, base, head);
+  const changed = flattenChanged(changedRecords);
   const changedSet = new Set(changed);
   const diagnostics = [];
   const streamResults = [];
@@ -410,9 +450,6 @@ export function checkFragments({ root, manifest, base, head, labels, event }) {
       }
     }
 
-    counts.invalid += [...invalidPaths].filter((path) =>
-      entries.some((entry) => entry.path === path)
-    ).length;
     streamResults.push({
       name: stream.name,
       directory: stream.directory,
@@ -506,7 +543,7 @@ export function renderFragments({ root, manifest, streamName, base, end, version
       }
       return { path: entry.path, first };
     })
-    .sort((a, b) => a.first - b.first || a.path.localeCompare(b.path));
+    .sort((a, b) => a.first - b.first || comparePaths(a.path, b.path));
 
   const orderedGroups = consumed.map((entry) => ({ path: entry.path, groups: fragments.get(entry.path) }));
   return {
@@ -544,7 +581,7 @@ function runCheck(values) {
   if (values.json) {
     process.stdout.write(`${JSON.stringify(output, null, 2)}\n`);
   } else {
-    process.stdout.write(`Changelog check (${event}; ${short(base)}..${short(head)})\n`);
+    process.stdout.write(`Changelog check (${escapeTerminal(event)}; ${short(base)}..${short(head)})\n`);
     process.stdout.write(
       `changed=${result.counts.changed} in_scope=${result.counts.in_scope} ` +
         `fragments=${result.counts.fragments} changed_fragments=${result.counts.changed_fragments} ` +
@@ -554,7 +591,7 @@ function runCheck(values) {
     );
     for (const stream of result.streams) {
       process.stdout.write(
-        `  ${stream.name}: ${stream.directory} presence=${stream.presence} ` +
+        `  ${escapeTerminal(stream.name)}: ${escapeTerminal(stream.directory)} presence=${escapeTerminal(stream.presence)} ` +
           `in_scope=${stream.in_scope.length} fragments=${stream.fragments.length}\n`
       );
     }
@@ -562,7 +599,7 @@ function runCheck(values) {
       const location = diagnostic.path
         ? `${diagnostic.path}${diagnostic.line ? `:${diagnostic.line}` : ""}`
         : `stream ${diagnostic.stream}`;
-      process.stdout.write(`  ${location}: ${diagnostic.message}\n`);
+      process.stdout.write(`  ${escapeTerminal(location)}: ${escapeTerminal(diagnostic.message)}\n`);
     }
   }
   return values.strict && result.counts.invalid > 0 ? 1 : 0;
@@ -585,7 +622,7 @@ function runRender(values) {
   if (result.diagnostics.length) {
     for (const diagnostic of result.diagnostics) {
       process.stderr.write(
-        `${diagnostic.path}${diagnostic.line ? `:${diagnostic.line}` : ""}: ${diagnostic.message}\n`
+        `${escapeTerminal(diagnostic.path)}${diagnostic.line ? `:${diagnostic.line}` : ""}: ${escapeTerminal(diagnostic.message)}\n`
       );
     }
     return 2;
@@ -646,7 +683,7 @@ function main(argv) {
       },
     }));
   } catch (error) {
-    process.stderr.write(`${error.message}\n${USAGE}\n`);
+    process.stderr.write(`${escapeTerminal(error.message)}\n${USAGE}\n`);
     return 2;
   }
 
@@ -661,10 +698,10 @@ function main(argv) {
     fail(`unknown command ${JSON.stringify(command)}`);
   } catch (error) {
     if (error instanceof ChangelogError) {
-      process.stderr.write(`changelog: ${error.message}\n`);
+      process.stderr.write(`changelog: ${escapeTerminal(error.message)}\n`);
       return values.advisory ? 0 : 2;
     }
-    process.stderr.write(`changelog: ${error?.stack || error}\n`);
+    process.stderr.write(`changelog: ${escapeTerminal(error?.stack || error)}\n`);
     return values.advisory ? 0 : 2;
   }
   return 2;

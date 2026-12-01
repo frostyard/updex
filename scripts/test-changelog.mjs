@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { HEADINGS, globToRegExp, validateFragment } from "./changelog.mjs";
+import { HEADINGS, comparePaths, escapeTerminal, globToRegExp, validateFragment } from "./changelog.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const script = join(repo, "scripts", "changelog.mjs");
@@ -430,6 +430,100 @@ test("an empty manifest reports every change as out of scope", () => {
   assert.equal(payload.counts.missing, 0);
   assert.equal(payload.counts.invalid, 0);
   assert.equal(payload.counts.out_of_scope, 1);
+});
+
+
+test("terminal diagnostics escape control characters and stay one line", () => {
+  assert.equal(escapeTerminal("a\\b\t\n\u001b"), "a\\\\b\\t\\n\\x1b");
+  const repo1 = newRepo([stable({ name: "stable\u001b\t" })]);
+  const badPath = "changelog.d/bad\tname\n-12345678.md";
+  commit(repo1.root, "feat: hostile path", { [badPath]: fragment() });
+  const completed = check(repo1.root, repo1.base, [
+    "--event",
+    "pull_request",
+    "--labels-json",
+    "[]",
+  ]);
+  assert.equal(completed.status, 0, completed.stdout + completed.stderr);
+  assert.ok(completed.stdout.includes("stable\\x1b\\t"), completed.stdout);
+  assert.ok(completed.stdout.includes("bad\\tname\\n-12345678.md"), completed.stdout);
+  assert.ok(!completed.stdout.includes("\u001b"), "raw escape character in stdout");
+  assert.ok(!completed.stdout.includes("bad\tname"), "raw tab in stdout");
+  const payload = JSON.parse(
+    check(repo1.root, repo1.base, ["--event", "pull_request", "--labels-json", "[]", "--json"]).stdout
+  );
+  assert.ok(payload.diagnostics.some((diagnostic) => diagnostic.path === badPath));
+  assert.equal(payload.streams[0].name, "stable\u001b\t");
+});
+
+test("render diagnostics escape control characters in a path", () => {
+  const repo1 = newRepo();
+  const badPath = "changelog.d/bad\tname\n-12345678.md";
+  commit(repo1.root, "feat: invalid hostile path", {
+    [badPath]: "### Unknown\n- text\n",
+    "src/a.js": "one\n",
+  });
+  const completed = render(repo1.root, repo1.base);
+  assert.equal(completed.status, 2);
+  const lines = completed.stderr.replace(/\n$/, "").split("\n");
+  assert.equal(lines.length, 1, completed.stderr);
+  assert.ok(lines[0].includes("bad\\tname\\n-12345678.md"), lines[0]);
+  assert.ok(!lines[0].includes("bad\tname"), "raw tab in stderr");
+  assert.equal(completed.stdout, "");
+});
+
+test("a deletion and both sides of a rename count as in scope", () => {
+  const removed = newRepo();
+  commit(removed.root, "feat: shipped file", { "src/a.js": "one\n" });
+  const removalBase = git(removed.root, "rev-parse", "HEAD").trim();
+  git(removed.root, "rm", "-q", "src/a.js");
+  git(removed.root, "commit", "-q", "-m", "feat: remove shipped file");
+  const deletion = parsedCheck(removed.root, removalBase, [
+    "--event",
+    "pull_request",
+    "--labels-json",
+    "[]",
+  ]);
+  assert.equal(deletion.counts.in_scope, 1);
+  assert.equal(deletion.counts.missing, 1);
+
+  const movedOut = newRepo();
+  commit(movedOut.root, "feat: shipped file", { "src/a.js": "one\n" });
+  const outBase = git(movedOut.root, "rev-parse", "HEAD").trim();
+  mkdirSync(join(movedOut.root, "docs"), { recursive: true });
+  git(movedOut.root, "mv", "src/a.js", "docs/a.md");
+  git(movedOut.root, "commit", "-q", "-m", "docs: move file out of shipped scope");
+  const out = parsedCheck(movedOut.root, outBase, [
+    "--event",
+    "pull_request",
+    "--labels-json",
+    "[]",
+  ]);
+  assert.equal(out.counts.in_scope, 1);
+  assert.equal(out.counts.out_of_scope, 1);
+  assert.equal(out.counts.missing, 1);
+
+  const movedIn = newRepo();
+  commit(movedIn.root, "docs: file outside shipped scope", { "docs/a.md": "one\n" });
+  const inBase = git(movedIn.root, "rev-parse", "HEAD").trim();
+  mkdirSync(join(movedIn.root, "src"), { recursive: true });
+  git(movedIn.root, "mv", "docs/a.md", "src/a.js");
+  git(movedIn.root, "commit", "-q", "-m", "feat: move file into shipped scope");
+  const into = parsedCheck(movedIn.root, inBase, [
+    "--event",
+    "pull_request",
+    "--labels-json",
+    "[]",
+  ]);
+  assert.equal(into.counts.in_scope, 1);
+  assert.equal(into.counts.out_of_scope, 1);
+  assert.equal(into.counts.missing, 1);
+});
+
+test("path comparison is locale independent", () => {
+  assert.equal(comparePaths("Z", "a"), -1);
+  assert.equal(comparePaths("a", "Z"), 1);
+  assert.equal(comparePaths("a", "a"), 0);
 });
 
 function releaseRepo() {

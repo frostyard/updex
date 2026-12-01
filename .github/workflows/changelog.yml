@@ -50,4 +50,4 @@ jobs:
             --head "$HEAD" \
             --event "$EVENT" \
             --labels-json "$LABELS" \
-            --strict
+            --advisory

@@ -74,7 +74,12 @@ node scripts/changelog.mjs render \
 ```
 
 `check` counts missing, invalid, exempt, out-of-scope and unclassified changes
-and prints file/line diagnostics. `render` validates the supplied fragments,
+and prints file/line diagnostics. Its exit meanings are: 0 for a completed
+advisory run, 1 for `--strict` with an invalid fragment or manifest, and 2 for
+a usage or tool error; missing, exempt and out-of-scope findings never fail a
+strict run. The hosted workflow runs `--advisory`, so a bad fragment is reported
+but does not turn the job red; `make changelog-check` is the strict local
+check. `render` validates the supplied fragments,
 orders consumed paths by first inclusion on the first-parent main history and
 then by path, and writes deterministic Markdown plus the consumed-path
 manifest. An empty range renders an empty file; the release job then keeps the

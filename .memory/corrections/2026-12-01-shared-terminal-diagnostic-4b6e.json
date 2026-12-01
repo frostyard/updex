@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-01",
+  "scope": "changelog",
+  "correction": "Carry the shared changelog helper's terminal-diagnostic escaping, locale-independent path ordering, deletion and rename scope handling, and advisory hosted check into updex; each diagnostic field is one inert line and JSON mode stays valid.",
+  "evidence": "bketelsen/agentic-template cross-review of head 7786430b82fb, blocking finding 1 (terminal diagnostic escaping), carried into updex",
+  "promoted_to": "scripts/test-changelog.mjs"
+}
