@@ -318,6 +318,81 @@ func TestRunFeaturesCheck_JoinsSDKAndOutputErrors(t *testing.T) {
 	}
 }
 
+// TestRunFeaturesCheck_JoinsSDKAndJSONOutputErrors is the --json counterpart
+// of TestRunFeaturesCheck_JoinsSDKAndOutputErrors: a component that cannot be
+// checked and a JSON stdout that cannot be written are both reported.
+func TestRunFeaturesCheck_JoinsSDKAndJSONOutputErrors(t *testing.T) {
+	oldDefinitions, oldComponent, oldJSONOutput, oldStdout := definitions, featureComponent, clix.JSONOutput, clix.Stdout
+	t.Cleanup(func() {
+		definitions = oldDefinitions
+		featureComponent = oldComponent
+		clix.JSONOutput = oldJSONOutput
+		clix.Stdout = oldStdout
+	})
+
+	definitions = t.TempDir()
+	featureComponent = "somecomponent" // combining the two makes loadDomain fail
+	clix.JSONOutput = true
+
+	// Baseline: the SDK error alone, with a JSON writer that works.
+	var buf bytes.Buffer
+	clix.Stdout = &buf
+	cmd := &cobra.Command{}
+	cmd.SetContext(t.Context())
+	sdkErr := runFeaturesCheck(cmd, nil)
+	if sdkErr == nil {
+		t.Fatal("expected a non-nil SDK error on the --definitions + --component path")
+	}
+
+	clix.Stdout = refusingJSONWriter{}
+	joined := runFeaturesCheck(cmd, nil)
+	if !errors.Is(joined, errJSONOutputRefused) {
+		t.Fatalf("runFeaturesCheck = %v, want it to wrap %v", joined, errJSONOutputRefused)
+	}
+	if !strings.Contains(joined.Error(), sdkErr.Error()) {
+		t.Fatalf("runFeaturesCheck dropped the SDK error: got %q, want it to contain %q", joined, sdkErr)
+	}
+}
+
+// TestRunFeaturesUpdate_ReportsJSONOutputFailure is the --json counterpart of
+// TestRunFeaturesUpdate_ReportsOutputFailure: a failed update still returns
+// the JSON write error (here on the nil-result error path).
+func TestRunFeaturesUpdate_ReportsJSONOutputFailure(t *testing.T) {
+	oldDefinitions, oldComponent, oldJSONOutput, oldStdout := definitions, featureComponent, clix.JSONOutput, clix.Stdout
+	oldGetEUID := getEUID
+	t.Cleanup(func() {
+		definitions = oldDefinitions
+		featureComponent = oldComponent
+		clix.JSONOutput = oldJSONOutput
+		clix.Stdout = oldStdout
+		getEUID = oldGetEUID
+	})
+
+	definitions = t.TempDir()
+	featureComponent = "somecomponent" // combining the two makes loadDomain fail
+	clix.JSONOutput = true
+	getEUID = func() int { return 0 }
+
+	// Baseline: the SDK error alone, with a JSON writer that works.
+	var buf bytes.Buffer
+	clix.Stdout = &buf
+	cmd := &cobra.Command{}
+	cmd.SetContext(t.Context())
+	sdkErr := runFeaturesUpdate(cmd, nil)
+	if sdkErr == nil {
+		t.Fatal("expected a non-nil SDK error on the --definitions + --component path")
+	}
+
+	clix.Stdout = refusingJSONWriter{}
+	joined := runFeaturesUpdate(cmd, nil)
+	if !errors.Is(joined, errJSONOutputRefused) {
+		t.Fatalf("runFeaturesUpdate = %v, want it to wrap %v", joined, errJSONOutputRefused)
+	}
+	if !strings.Contains(joined.Error(), sdkErr.Error()) {
+		t.Fatalf("runFeaturesUpdate dropped the SDK error: got %q, want it to contain %q", joined, sdkErr)
+	}
+}
+
 func TestRunFeaturesUpdate_ReportsOutputFailure(t *testing.T) {
 	extContent := []byte("fake extension content")
 	server := testutil.NewTestServer(t, testutil.TestServerFiles{
