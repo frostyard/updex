@@ -348,14 +348,9 @@ func runFeaturesUpdate(cmd *cobra.Command, args []string) error {
 	}
 
 	if clix.JSONOutput {
-		// Never emit JSON `null` on stdout, even on the error path where the
-		// client returns a nil slice (e.g. domain load failure). Consumers
-		// parse this stream and expect an array. The error is still returned
-		// (non-zero exit) via errors.Join below.
-		if results == nil {
-			results = []updex.UpdateFeaturesResult{}
-		}
-		_, jsonErr := clix.OutputJSON(results)
+		// Never emit JSON `null` on stdout; see outputJSONArray. The error is
+		// still returned (non-zero exit) via errors.Join below.
+		jsonErr := outputJSONArray(results)
 		if skipUnreachable {
 			// stdout stays the same JSON array; only the exit status and the
 			// one log line change.
@@ -438,6 +433,18 @@ func runFeaturesUpdate(cmd *cobra.Command, args []string) error {
 		return skipUnreachableRun(cmd, outErr)
 	}
 	return errors.Join(err, outErr)
+}
+
+// outputJSONArray prints results as a JSON array on stdout, never JSON
+// `null`: consumers parse this stream and expect an array, also on the error
+// path where the SDK returns a nil slice (e.g. domain load failure). The
+// output error is returned so the caller can join it with the SDK error.
+func outputJSONArray[T any](results []T) error {
+	if results == nil {
+		results = []T{}
+	}
+	_, err := clix.OutputJSON(results)
+	return err
 }
 
 // skipUnreachableRun finishes a scheduled update run whose sources were all
@@ -535,14 +542,8 @@ func runFeaturesCheck(cmd *cobra.Command, args []string) error {
 	})
 
 	if clix.JSONOutput {
-		// Never emit JSON `null` on stdout, even on the error path where the
-		// client returns a nil slice (e.g. domain load failure). See
-		// runFeaturesUpdate for the same rationale.
-		if results == nil {
-			results = []updex.CheckFeaturesResult{}
-		}
-		_, jsonErr := clix.OutputJSON(results)
-		return errors.Join(err, jsonErr)
+		// See outputJSONArray for the nil-to-empty array rule.
+		return errors.Join(err, outputJSONArray(results))
 	}
 
 	out := cmd.OutOrStdout()
