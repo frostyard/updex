@@ -349,8 +349,17 @@ func TestRunFeaturesCheck_JoinsSDKAndJSONOutputErrors(t *testing.T) {
 	if !errors.Is(joined, errJSONOutputRefused) {
 		t.Fatalf("runFeaturesCheck = %v, want it to wrap %v", joined, errJSONOutputRefused)
 	}
-	if !strings.Contains(joined.Error(), sdkErr.Error()) {
-		t.Fatalf("runFeaturesCheck dropped the SDK error: got %q, want it to contain %q", joined, sdkErr)
+	// The join order is a contract (errors.Join(err, jsonErr) in
+	// runFeaturesCheck): the diagnostic prints the SDK error before the JSON
+	// writer failure. errors.Join separates the operands with a newline, so
+	// the SDK text must be the leading part and the writer sentinel must
+	// appear in the remainder after it.
+	joinedStr := joined.Error()
+	if !strings.HasPrefix(joinedStr, sdkErr.Error()+"\n") {
+		t.Fatalf("runFeaturesCheck did not report the SDK error first: got %q, want it to start with %q followed by a newline", joinedStr, sdkErr)
+	}
+	if !strings.Contains(joinedStr[len(sdkErr.Error())+1:], errJSONOutputRefused.Error()) {
+		t.Fatalf("runFeaturesCheck dropped the JSON writer failure after the SDK error: got %q, want the remainder after %q to contain %q", joinedStr, sdkErr, errJSONOutputRefused)
 	}
 }
 
@@ -388,8 +397,17 @@ func TestRunFeaturesUpdate_ReportsJSONOutputFailure(t *testing.T) {
 	if !errors.Is(joined, errJSONOutputRefused) {
 		t.Fatalf("runFeaturesUpdate = %v, want it to wrap %v", joined, errJSONOutputRefused)
 	}
-	if !strings.Contains(joined.Error(), sdkErr.Error()) {
-		t.Fatalf("runFeaturesUpdate dropped the SDK error: got %q, want it to contain %q", joined, sdkErr)
+	// The join order is a contract (errors.Join(err, jsonErr) in
+	// runFeaturesUpdate): the diagnostic prints the SDK error before the JSON
+	// writer failure. errors.Join separates the operands with a newline, so
+	// the SDK text must be the leading part and the writer sentinel must
+	// appear in the remainder after it.
+	joinedStr := joined.Error()
+	if !strings.HasPrefix(joinedStr, sdkErr.Error()+"\n") {
+		t.Fatalf("runFeaturesUpdate did not report the SDK error first: got %q, want it to start with %q followed by a newline", joinedStr, sdkErr)
+	}
+	if !strings.Contains(joinedStr[len(sdkErr.Error())+1:], errJSONOutputRefused.Error()) {
+		t.Fatalf("runFeaturesUpdate dropped the JSON writer failure after the SDK error: got %q, want the remainder after %q to contain %q", joinedStr, sdkErr, errJSONOutputRefused)
 	}
 }
 
