@@ -494,3 +494,132 @@ func TestFormatOrigin(t *testing.T) {
 		})
 	}
 }
+
+// assertJSONJoinOrderIsSDKFirst checks the errors.Join(err, jsonErr) order
+// contract shared by the feature and catalog handlers: the diagnostic prints
+// the SDK error before the JSON writer failure. errors.Join separates the
+// operands with a newline, so the SDK text must be the leading part and the
+// writer sentinel must appear in the remainder after it. The writer identity
+// is checked with errors.Is so the assertion does not pin unrelated wrapper
+// text from the JSON encoder.
+func assertJSONJoinOrderIsSDKFirst(t *testing.T, joined, sdkErr error) {
+	t.Helper()
+	if joined == nil {
+		t.Fatal("joined error is nil, want the SDK error joined with the JSON writer failure")
+	}
+	if !errors.Is(joined, errJSONOutputRefused) {
+		t.Fatalf("joined error = %v, want it to wrap %v", joined, errJSONOutputRefused)
+	}
+	joinedStr := joined.Error()
+	if !strings.HasPrefix(joinedStr, sdkErr.Error()+"\n") {
+		t.Fatalf("joined error did not report the SDK error first: got %q, want it to start with %q followed by a newline", joinedStr, sdkErr)
+	}
+	if !strings.Contains(joinedStr[len(sdkErr.Error())+1:], errJSONOutputRefused.Error()) {
+		t.Fatalf("joined error dropped the JSON writer failure after the SDK error: got %q, want the remainder after %q to contain %q", joinedStr, sdkErr, errJSONOutputRefused)
+	}
+}
+
+// TestRunFeaturesEnable_JSONJoinReportsSDKErrorBeforeWriterFailure is the
+// runFeaturesEnable sibling of TestRunFeaturesCheck_JoinsSDKAndJSONOutputErrors:
+// a failing enable and a JSON stdout that cannot be written are both reported,
+// the SDK error first.
+func TestRunFeaturesEnable_JSONJoinReportsSDKErrorBeforeWriterFailure(t *testing.T) {
+	oldDefinitions, oldComponent, oldJSONOutput, oldStdout := definitions, featureComponent, clix.JSONOutput, clix.Stdout
+	oldGetEUID := getEUID
+	t.Cleanup(func() {
+		definitions = oldDefinitions
+		featureComponent = oldComponent
+		clix.JSONOutput = oldJSONOutput
+		clix.Stdout = oldStdout
+		getEUID = oldGetEUID
+	})
+
+	definitions = t.TempDir()
+	featureComponent = "somecomponent" // combining the two makes loadDomain fail
+	clix.JSONOutput = true
+	getEUID = func() int { return 0 }
+
+	// Baseline: the SDK error alone, with a JSON writer that works.
+	var buf bytes.Buffer
+	clix.Stdout = &buf
+	cmd := &cobra.Command{}
+	cmd.SetContext(t.Context())
+	sdkErr := runFeaturesEnable(cmd, []string{"testfeature"})
+	if sdkErr == nil {
+		t.Fatal("expected a non-nil SDK error on the --definitions + --component path")
+	}
+
+	clix.Stdout = refusingJSONWriter{}
+	joined := runFeaturesEnable(cmd, []string{"testfeature"})
+	assertJSONJoinOrderIsSDKFirst(t, joined, sdkErr)
+}
+
+// TestRunFeaturesDisable_JSONJoinReportsSDKErrorBeforeWriterFailure is the
+// runFeaturesDisable sibling of TestRunFeaturesCheck_JoinsSDKAndJSONOutputErrors:
+// a failing disable and a JSON stdout that cannot be written are both
+// reported, the SDK error first.
+func TestRunFeaturesDisable_JSONJoinReportsSDKErrorBeforeWriterFailure(t *testing.T) {
+	oldDefinitions, oldComponent, oldJSONOutput, oldStdout := definitions, featureComponent, clix.JSONOutput, clix.Stdout
+	oldGetEUID := getEUID
+	t.Cleanup(func() {
+		definitions = oldDefinitions
+		featureComponent = oldComponent
+		clix.JSONOutput = oldJSONOutput
+		clix.Stdout = oldStdout
+		getEUID = oldGetEUID
+	})
+
+	definitions = t.TempDir()
+	featureComponent = "somecomponent" // combining the two makes loadDomain fail
+	clix.JSONOutput = true
+	getEUID = func() int { return 0 }
+
+	// Baseline: the SDK error alone, with a JSON writer that works.
+	var buf bytes.Buffer
+	clix.Stdout = &buf
+	cmd := &cobra.Command{}
+	cmd.SetContext(t.Context())
+	sdkErr := runFeaturesDisable(cmd, []string{"testfeature"})
+	if sdkErr == nil {
+		t.Fatal("expected a non-nil SDK error on the --definitions + --component path")
+	}
+
+	clix.Stdout = refusingJSONWriter{}
+	joined := runFeaturesDisable(cmd, []string{"testfeature"})
+	assertJSONJoinOrderIsSDKFirst(t, joined, sdkErr)
+}
+
+// TestRunFeaturesRollback_JSONJoinReportsSDKErrorBeforeWriterFailure is the
+// runFeaturesRollback sibling of TestRunFeaturesCheck_JoinsSDKAndJSONOutputErrors:
+// a failing rollback and a JSON stdout that cannot be written are both
+// reported, the SDK error first.
+func TestRunFeaturesRollback_JSONJoinReportsSDKErrorBeforeWriterFailure(t *testing.T) {
+	oldDefinitions, oldComponent, oldJSONOutput, oldStdout := definitions, featureComponent, clix.JSONOutput, clix.Stdout
+	oldGetEUID := getEUID
+	t.Cleanup(func() {
+		definitions = oldDefinitions
+		featureComponent = oldComponent
+		clix.JSONOutput = oldJSONOutput
+		clix.Stdout = oldStdout
+		getEUID = oldGetEUID
+	})
+
+	definitions = t.TempDir()
+	featureComponent = "somecomponent" // combining the two makes loadDomain fail
+	clix.JSONOutput = true
+	getEUID = func() int { return 0 }
+
+	// Baseline: the SDK error alone, with a JSON writer that works.
+	var buf bytes.Buffer
+	clix.Stdout = &buf
+	cmd := &cobra.Command{}
+	cmd.SetContext(t.Context())
+	sdkErr := runFeaturesRollback(cmd, []string{"testfeature"})
+	if sdkErr == nil {
+		t.Fatal("expected a non-nil SDK error on the --definitions + --component path")
+	}
+
+	clix.Stdout = refusingJSONWriter{}
+	joined := runFeaturesRollback(cmd, []string{"testfeature"})
+	assertJSONJoinOrderIsSDKFirst(t, joined, sdkErr)
+}
