@@ -11,7 +11,7 @@ const git = (...args) => execFileSync("git", ["--no-replace-objects", ...args], 
 });
 
 export function checkGuide(markdown) {
-  const fenced = /^\x60{3}([^\n]*)\n([\s\S]*?)^\x60{3}[ \t]*$/gm;
+  const fenced = /^ {0,3}((\x60|~)\2{2,})([^\n]*)\n([\s\S]*?)^ {0,3}\1\2*[ \t]*$/gm;
   const prose = markdown.replace(fenced, "");
   const headings = [...prose.matchAll(/^## (.+)$/gm)].map(match => match[1]);
   const requiredHeadings = [
@@ -26,12 +26,13 @@ export function checkGuide(markdown) {
   }
 
   const text = prose.replace(/\s+/g, " ");
-  for (const fact of [
+  const requiredFacts = [
     "updex features rollback", "sudo updex daemon enable", "sudo updex --dry-run daemon enable",
     "updex-update.timer", "--no-refresh", "updex-suite-switch.service", "systemd older than 258",
     "keep the newest one of each other suite", "AllowUnsigned", "/etc/updex/catalogs.d/",
     "PENDING REBOOT:", "From v2.2.0", "specifier %w is empty: os-release has no VERSION_ID",
-  ]) {
+  ];
+  for (const fact of requiredFacts) {
     if (!text.includes(fact)) {
       throw new Error(`${guidePath}: keep the documented Updex behavior ${JSON.stringify(fact)}.`);
     }
@@ -41,9 +42,15 @@ export function checkGuide(markdown) {
   }
 
   const install = markdown.match(/^## Install Updex on another system\n([\s\S]*?)(?=^## )/m)[1];
+  const shellFence = /^(?:ash|bash|console|csh|dash|fish|ksh|posix|sh|shell|shell-session|shellscript|tcsh|terminal|zsh)(?:\s|$)/i;
+  // An alternate code label cannot hide an additional apt install command.
+  const aptInstall = /^\s*(?:[$#]\s+)?(?:sudo\s+)?apt(?:-get)?\s+[^\n]*\binstall\b/m;
   const commands = [...install.matchAll(fenced)]
-    .filter(match => match[1] === "bash")
-    .flatMap(match => match[2].replace(/[ \t]*\\\n[ \t]*/g, " ").trim().split("\n"));
+    .flatMap(([, , , info, body]) => {
+      const code = body.replace(/[ \t]*\\\n[ \t]*/g, " ").trim();
+      if (info.trim() && !shellFence.test(info.trim()) && !aptInstall.test(code)) return [];
+      return code.split("\n").map(line => line.trim()).filter(Boolean);
+    });
   // This is the verified historical example. The site selects release metadata
   // independently of this example.
   const tag = "v2.4.1";
@@ -60,17 +67,25 @@ export function checkGuide(markdown) {
     throw new Error(`${guidePath}: keep download, checksum, attestation, install and version commands in order for ${tag}.`);
   }
   const installProse = install.replace(fenced, "");
+  const releaseUrl = `https://github.com/${repo}/releases/tag/${tag}`;
+  if (!installProse.includes(`](${releaseUrl})`)) {
+    throw new Error(`${guidePath}: restore the install release link to ${releaseUrl}.`);
+  }
   for (const text of [
-    `https://github.com/${repo}/releases/tag/${tag}`,
     "checksum says `OK`", "attestation passes", "`updex --version` should show `2.4.1`",
   ]) {
     if (!installProse.includes(text)) {
       throw new Error(`${guidePath}: restore the install evidence or success indicator ${JSON.stringify(text)}.`);
     }
   }
+  const versions = [...install.matchAll(/\bv?(\d+\.\d+\.\d+)\b/g)].map(([, version]) => version);
+  const packages = install.match(/[\w.+~-]+\.deb\b/g) ?? [];
+  if (versions.some(version => version !== tag.slice(1)) || packages.some(name => name !== pkg)) {
+    throw new Error(`${guidePath}: keep the install example consistent with ${tag} and ${pkg}.`);
+  }
 
   const sources = prose.split(/^## Sources\n/m)[1];
-  for (const [sourceRepo, commit, paths] of [
+  const requiredCitations = [
     [repo, "28f1b87e4102cb3654af51e268d60f49205203d6", [
       "docs/specs/cli-reference.md", "docs/specs/last-run-record.md",
     ]],
@@ -96,7 +111,8 @@ export function checkGuide(markdown) {
     ["frostyard/snosi", "26aa1de41fd08299a9e0422d42a73f9822d7c799", [
       "mkosi.images/base/mkosi.extra/usr/lib/systemd/system-preset/05-updex.preset",
     ]],
-  ]) {
+  ];
+  for (const [sourceRepo, commit, paths] of requiredCitations) {
     for (const path of paths) {
       const citation = `https://github.com/${sourceRepo}/blob/${commit}/${path}`;
       if (!sources.includes(`](${citation})`)) {
@@ -104,33 +120,64 @@ export function checkGuide(markdown) {
       }
     }
   }
+  return {
+    anchors: requiredHeadings.length,
+    facts: requiredFacts.length + 1,
+    citations: requiredCitations.reduce((count, [, , paths]) => count + paths.length, 0),
+    installCommands: expected.length,
+  };
 }
 
-// Any shipping Go code or dependency change may affect public behavior.
+function reportGuide(markdown) {
+  const { anchors, facts, citations, installCommands } = checkGuide(markdown);
+  console.log(`${guidePath}: checked ${anchors} anchors, ${facts} facts, ${citations} citations and ${installCommands} install commands.`);
+}
+
+// Shipping Go code, dependencies and package generation can affect public behavior.
 // Review establishes whether the guide actually needs a change.
 function mayAffectPublicBehavior(path) {
   return path === "go.mod" || path === "go.sum" ||
+    path === ".goreleaser.yaml" ||
+    ["scripts/completions.sh", "scripts/manpages.sh", "scripts/units.sh"].includes(path) ||
     (path.endsWith(".go") && !path.endsWith("_test.go") && !path.startsWith("tests/"));
 }
 
-function checkImpact(base, head) {
+function changedPaths(base, head) {
   // Treat renames as a deletion and addition, so the old and new paths count.
-  const paths = git("diff", "--name-only", "--no-renames", "-z", base, head, "--").split("\0").filter(Boolean);
-  if (!paths.some(mayAffectPublicBehavior)) return;
-  const written = git("diff", "--name-only", "--no-renames", "--diff-filter=AM", "-z", base, head, "--").split("\0");
-  if (written.some(path => path.startsWith("website/") && path.endsWith(".md"))) return;
+  const fields = git("diff", "--name-status", "--no-renames", "-z", base, head, "--").split("\0");
+  const changes = [];
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    changes.push({ status: fields[i], path: fields[i + 1] });
+  }
+  return changes;
+}
 
-  const added = git("diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", base, head, "--").split("\0");
-  for (const path of added.filter(path => decisionPath.test(path))) {
+function checkImpact(base, head, attribution) {
+  const changes = changedPaths(base, head);
+  const behaviorPaths = changes.filter(({ path }) => mayAffectPublicBehavior(path));
+  const scope = `${attribution} ${base}..${head}: changed paths ${changes.length}, potential behavior paths ${behaviorPaths.length}`;
+  if (behaviorPaths.length === 0) {
+    console.log(`${scope}. Docs impact: no behavior change detected.`);
+    return;
+  }
+  const guide = changes.find(({ status, path }) =>
+    (status === "A" || status === "M") && path.startsWith("website/") && path.endsWith(".md"));
+  if (guide) {
+    console.log(`${scope}. Docs impact: guide update ${JSON.stringify(guide.path)}.`);
+    return;
+  }
+
+  for (const { status, path } of changes) {
+    if (status !== "A" || !decisionPath.test(path)) continue;
     const entry = git("ls-tree", head, "--", path);
     if (!entry.startsWith("100644 blob ")) continue;
     const text = git("show", `${head}:${path}`).trim();
     if (text.startsWith("# Docs impact\n\n") && /\p{L}/u.test(text.slice("# Docs impact\n\n".length))) {
-      console.log(`Docs impact recorded in ${path} at ${head}. Review the rationale in the PR.`);
+      console.log(`${scope}. Docs impact: accepted decision ${path}. Review the rationale in the PR.`);
       return;
     }
   }
-  throw new Error(`Code changed in ${base}..${head}. Update the affected website guide or add a reason in .github/docs-impact/<change>.md (see AGENTS.md).`);
+  throw new Error(`${scope}. Update the affected website guide or add a reason in .github/docs-impact/<change>.md (see AGENTS.md).`);
 }
 
 function eventRange(env) {
@@ -149,12 +196,12 @@ function eventRange(env) {
 export function checkEvent(env) {
   const { base, head, eventHead, pr } = eventRange(env);
   console.log(`Checking ${env.GITHUB_EVENT_NAME} guide at ${head}, with base ${base}.`);
-  checkGuide(git("show", `${head}:${guidePath}`));
+  reportGuide(git("show", `${head}:${guidePath}`));
   if (pr) {
     if (git("rev-list", "--parents", "-1", head).trim() !== `${head} ${base} ${eventHead}`) {
       throw new Error("The test merge commit must have the event base and PR head as its parents.");
     }
-    checkImpact(base, head);
+    checkImpact(base, head, "PR test merge");
     return;
   }
 
@@ -164,19 +211,20 @@ export function checkEvent(env) {
   if (!commits.every(commit => sha.test(commit)) || git("rev-parse", `${commits[0]}^1`).trim() !== base) {
     throw new Error("The merge group does not have the event base on its first-parent chain.");
   }
+  console.log(`Merge group ${base}..${head}: ${changedPaths(base, head).length} net changed paths across ${commits.length} contributions.`);
   let parent = base;
-  for (const commit of commits) {
-    checkImpact(parent, commit);
+  for (const [index, commit] of commits.entries()) {
+    checkImpact(parent, commit, `Queue contribution ${index + 1}/${commits.length}`);
     parent = commit;
   }
 }
 
 if (import.meta.main) {
   try {
-    if (["pull_request", "merge_group"].includes(process.env.GITHUB_EVENT_NAME)) {
+    if (process.argv[2] !== "--local" && ["pull_request", "merge_group"].includes(process.env.GITHUB_EVENT_NAME)) {
       checkEvent(process.env);
     } else {
-      checkGuide(readFileSync(new URL(`../${guidePath}`, import.meta.url), "utf8"));
+      reportGuide(readFileSync(new URL(`../${guidePath}`, import.meta.url), "utf8"));
     }
   } catch (error) {
     console.error(`Product guide: ${JSON.stringify(error.message)}`);

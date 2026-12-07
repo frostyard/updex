@@ -376,9 +376,7 @@ jobs:
 
       - name: Check Updex guide facts and docs impact
         working-directory: updex
-        run: |
-          node --test scripts/test-product-guide.mjs
-          node scripts/check-product-guide.mjs
+        run: make product-guide-check PRODUCT_GUIDE_ARGS=
 
   release-config:
     name: Release config

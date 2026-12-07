@@ -92,6 +92,7 @@ make test-coverage-check   # Self-test scripts/check-coverage.sh with fixture pr
 make tidy         # go mod tidy
 make clean        # Remove build artifacts
 node scripts/check-docs.mjs   # Docs-integrity gate (index, links, aliases)
+make product-guide-check     # Self-test and check public guide facts locally
 ```
 
 Run a single test: `go test -v -run TestName ./updex/`
@@ -1325,9 +1326,10 @@ and [checks handbook](https://github.com/frostyard/frostyard-org/blob/main/docs/
 cover authoring and local previews. Use the full site SHA in the
 `Docs integrity` job to reproduce its static preview.
 
-Treat shipping Go files and module dependencies as potential public behavior
-changes. If the guide needs no change, add
-`.github/docs-impact/<change>.md` with the heading `# Docs impact`, a blank
+Treat shipping Go files, module dependencies, `.goreleaser.yaml`, and the
+package generation hooks `scripts/completions.sh`, `scripts/manpages.sh`,
+and `scripts/units.sh` as potential public behavior changes. If the guide needs
+no change, add `.github/docs-impact/<change>.md` with the heading `# Docs impact`, a blank
 line, and a short reason why the existing instructions still apply. Reviewers
 verify that the rationale covers the changed behavior. The check reads the
 PR's test merge commit and each first-parent contribution in the squash
