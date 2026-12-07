@@ -3,7 +3,7 @@ title: Updex
 description: "Manage Frostyard system extensions with Updex: list, enable, update, roll back, and remove them."
 ---
 
-Use Updex to enable, update, or roll back system extensions. Every Frostyard
+Use Updex to enable, update, or roll back robust system extensions. Every Frostyard
 bootc image ships it as the `frostyard-updex` package. Updex downloads and
 verifies extension images before installing them.
 
