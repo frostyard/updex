@@ -297,10 +297,68 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+    env:
+      SITE_REVISION: c3f67ed49bccc601821d14fba9fe2ce795dd2a2b
+      PRODUCT_PREFIX: /updex/
+      CANDIDATE_ROOT: ${{ github.workspace }}/product-candidate
     steps:
+      # Use the shared producer entry point inside the existing required job.
+      # Render and upload before running any scripts from the product checkout.
+      - name: Check out trusted product-page rules
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: frostyard/frostyard-org
+          ref: ${{ env.SITE_REVISION }}
+          path: trusted-site
+          persist-credentials: false
+
+      - name: Install the site-pinned Node.js
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          working_directory: trusted-site
+          install: true
+          install_args: node
+          cache: false
+
+      - name: Resolve the exact event commit
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        id: candidate
+        working-directory: trusted-site
+        run: node packages/product-pages/producer-workflow.mjs inputs
+
+      - name: Check out the product page as data
+        if: steps.candidate.outputs.commit != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.candidate.outputs.commit }}
+          path: product-candidate
+          sparse-checkout: ${{ steps.candidate.outputs.content }}
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Validate and render the product page
+        if: steps.candidate.outputs.commit != ''
+        id: page
+        working-directory: trusted-site
+        # The shared producer verifies the promoted rules digest before npm ci.
+        run: node packages/product-pages/producer-workflow.mjs
+
+      - name: Upload the static site preview
+        if: steps.page.outputs.preview != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: product-page-preview
+          path: ${{ steps.page.outputs.preview }}
+          retention-days: 7
+          if-no-files-found: error
+
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          path: updex
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Set up Node.js
@@ -309,10 +367,18 @@ jobs:
           node-version: "24"
 
       - name: Self-test the docs integrity checker
+        working-directory: updex
         run: make test-docs-check
 
       - name: Check docs index, links, and conformance aliases
+        working-directory: updex
         run: node scripts/check-docs.mjs
+
+      - name: Check Updex guide facts and docs impact
+        working-directory: updex
+        run: |
+          node --test scripts/test-product-guide.mjs
+          node scripts/check-product-guide.mjs
 
   release-config:
     name: Release config

@@ -1318,6 +1318,21 @@ which permits link-only repairs to immutable ADRs — or any
 broken/repo-escaping symlink; thresholds in `.coverage-thresholds.json` are
 all 1.0 with `never_relax: true`.
 
+**Public guide** Update [the Updex website guide](website/index.md) alongside
+changes to public behavior that affect its instructions. Its description is
+the site's tools-card summary. The [product-page contract](https://github.com/frostyard/frostyard-org/blob/main/docs/specs/product-pages.md)
+and [checks handbook](https://github.com/frostyard/frostyard-org/blob/main/docs/product-page-checks.md)
+cover authoring and local previews. Use the full site SHA in the
+`Docs integrity` job to reproduce its static preview.
+
+Treat shipping Go files and module dependencies as potential public behavior
+changes. If the guide needs no change, add
+`.github/docs-impact/<change>.md` with the heading `# Docs impact`, a blank
+line, and a short reason why the existing instructions still apply. Reviewers
+verify that the rationale covers the changed behavior. The check reads the
+PR's test merge commit and each first-parent contribution in the squash
+merge group, so the reason travels with the change into the queue.
+
 **corrections gate** `node scripts/check-corrections.mjs` (run by `make
 corrections-check`) checks the form of every record in
 [.memory/corrections/](.memory/README.md), and `make corrections-base BASE=<ref>`
