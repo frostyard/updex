@@ -92,6 +92,7 @@ make test-coverage-check   # Self-test scripts/check-coverage.sh with fixture pr
 make tidy         # go mod tidy
 make clean        # Remove build artifacts
 node scripts/check-docs.mjs   # Docs-integrity gate (index, links, aliases)
+make product-guide-check     # Self-test and check public guide facts locally
 ```
 
 Run a single test: `go test -v -run TestName ./updex/`
@@ -1317,6 +1318,22 @@ link in any real-blob Markdown file in the repository (alias symlinks and
 which permits link-only repairs to immutable ADRs — or any
 broken/repo-escaping symlink; thresholds in `.coverage-thresholds.json` are
 all 1.0 with `never_relax: true`.
+
+**Public guide** Update [the Updex website guide](website/index.md) alongside
+changes to public behavior that affect its instructions. Its description is
+the site's tools-card summary. The [product-page contract](https://github.com/frostyard/frostyard-org/blob/main/docs/specs/product-pages.md)
+and [checks handbook](https://github.com/frostyard/frostyard-org/blob/main/docs/product-page-checks.md)
+cover authoring and local previews. Use the full site SHA in the
+`Docs integrity` job to reproduce its static preview.
+
+Treat shipping Go files, module dependencies, `.goreleaser.yaml`, and the
+package generation hooks `scripts/completions.sh`, `scripts/manpages.sh`,
+and `scripts/units.sh` as potential public behavior changes. If the guide needs
+no change, add `.github/docs-impact/<change>.md` with the heading `# Docs impact`, a blank
+line, and a short reason why the existing instructions still apply. Reviewers
+verify that the rationale covers the changed behavior. The check reads the
+PR's test merge commit and each first-parent contribution in the squash
+merge group, so the reason travels with the change into the queue.
 
 **corrections gate** `node scripts/check-corrections.mjs` (run by `make
 corrections-check`) checks the form of every record in

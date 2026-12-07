@@ -1,4 +1,4 @@
-.PHONY: all build clean fmt lint lint-version-check svu-version-check bump-main-check test test-cover coverage-check test-coverage-check test-docs-check units-check test-units-check tidy check verify-static verify corrections-check corrections-base changelog-advisory changelog-check test-changelog ci install help
+.PHONY: all build clean fmt lint lint-version-check svu-version-check bump-main-check test test-cover coverage-check test-coverage-check test-docs-check product-guide-check units-check test-units-check tidy check verify-static verify corrections-check corrections-base changelog-advisory changelog-check test-changelog ci install help
 
 # Build variables
 VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
@@ -132,6 +132,11 @@ test-coverage-check:
 test-docs-check:
 	node scripts/test-check-docs.mjs
 
+## product-guide-check: Self-test and validate the public guide and CI docs impact
+product-guide-check:
+	node --test scripts/test-product-guide.mjs
+	node scripts/check-product-guide.mjs
+
 ## units-check: Verify generated systemd units without root (requires systemd-analyze)
 units-check: build
 	./scripts/units-check.sh build/updex
@@ -215,6 +220,8 @@ ci: verify
 	$(MAKE) test-docs-check
 	@echo "==> docs integrity"
 	node scripts/check-docs.mjs
+	@echo "==> public guide integrity"
+	$(MAKE) product-guide-check
 	@echo "==> corrections: record form"
 	$(MAKE) --no-print-directory corrections-check
 	@echo "==> corrections: append-only against BASE"

@@ -43,6 +43,10 @@ diff, L3 skim, L4 title and CI. -->
 
 ## Docs housekeeping
 
+- [ ] Updated the [public guide](../website/index.md) for affected behavior,
+      or added a docs-impact reason under `.github/docs-impact/` for review.
+      Follow the [site checks handbook](https://github.com/frostyard/frostyard-org/blob/main/docs/product-page-checks.md).
+
 <!-- Delete rows that don't apply (no docs touched). -->
 
 - [ ] `README.md`, `docs/design/overview.md`, `docs/specs/*` updated for
