@@ -87,13 +87,13 @@ function fixture(t) {
   function check(name, head, event, diagnostic, checkout = head) {
     git("switch", "--detach", checkout);
     writeFileSync(eventPath, JSON.stringify(event));
-    const result = spawnSync(process.execPath, ["scripts/check-product-guide.mjs"], {
+    const result = spawnSync("make", ["product-guide-check"], {
       cwd: repo, encoding: "utf8",
       env: { ...process.env, GITHUB_EVENT_NAME: name, GITHUB_SHA: head, GITHUB_EVENT_PATH: eventPath },
     });
     assert.ifError(result.error);
     const output = result.stdout + result.stderr;
-    assert.equal(result.status, diagnostic ? 1 : 0, output);
+    assert.equal(result.status, diagnostic ? 2 : 0, output);
     if (diagnostic) assert.match(result.stderr, diagnostic);
     return result.stdout.split("\n");
   }
@@ -103,7 +103,10 @@ function fixture(t) {
   git("config", "user.email", "docs@example.invalid");
   git("config", "commit.gpgSign", "false");
   for (const path of ["scripts", "website", ".github/docs-impact", "docs/specs"]) mkdirSync(join(repo, path), { recursive: true });
-  cpSync(new URL("./check-product-guide.mjs", import.meta.url), join(repo, "scripts/check-product-guide.mjs"));
+  for (const path of ["Makefile", "mise.toml", "scripts/check-product-guide.mjs"]) {
+    cpSync(new URL(`../${path}`, import.meta.url), join(repo, path));
+  }
+  write("scripts/test-product-guide.mjs", ""); // Keep the real recipe and end the fixture's self-test step here.
   write("website/index.md", guide);
   write("website/older.md", "# Older guide\n");
   write("README.md", "# Product\n");
@@ -185,10 +188,11 @@ test("success reports attribute fresh decisions and guide updates to the right c
     write("product.go", "package product\nconst Default = 1\n");
     write(freshPath, rationale);
   });
-  const guideUpdate = commitFrom(decision, "behavior and guide update", ({ write }) => {
+  const editGuide = ({ write }) => {
     write("product.go", "package product\nconst Default = 2\n");
     write("website/index.md", guide.replace("## Check your version", "The default is 2.\n\n## Check your version"));
-  });
+  };
+  const guideUpdate = commitFrom(decision, "behavior and guide update", editGuide);
   const docsOnly = commitFrom(guideUpdate, "readme edit", ({ write }) => write("README.md", "# Updated\n"));
   const decisionText = `changed paths 2, potential behavior paths 1. Docs impact: accepted decision ${freshPath}. Review the rationale in the PR.`;
   const guideText = 'changed paths 2, potential behavior paths 1. Docs impact: guide update "website/index.md".';
@@ -199,10 +203,7 @@ test("success reports attribute fresh decisions and guide updates to the right c
   assert.ok(prLines.includes(countLine));
   assert.ok(prLines.includes(`PR test merge ${base}..${decisionMerge}: ${decisionText}`));
 
-  const guideOnly = commitFrom(base, "direct guide edit with code", ({ write }) => {
-    write("product.go", "package product\nconst Default = 2\n");
-    write("website/index.md", guide.replace("## Check your version", "The default is 2.\n\n## Check your version"));
-  });
+  const guideOnly = commitFrom(base, "direct guide edit with code", editGuide);
   const guideMerge = makeTestMerge(guideOnly);
   assert.ok(pr(guideMerge, guideOnly).includes(`PR test merge ${base}..${guideMerge}: ${guideText}`));
 

@@ -132,11 +132,10 @@ test-coverage-check:
 test-docs-check:
 	node scripts/test-check-docs.mjs
 
-## product-guide-check: Self-test and validate the public guide without event metadata by default
-product-guide-check: PRODUCT_GUIDE_ARGS ?= --local
+## product-guide-check: Self-test and validate the public guide and CI docs impact
 product-guide-check:
 	node --test scripts/test-product-guide.mjs
-	node scripts/check-product-guide.mjs $(PRODUCT_GUIDE_ARGS)
+	node scripts/check-product-guide.mjs
 
 ## units-check: Verify generated systemd units without root (requires systemd-analyze)
 units-check: build

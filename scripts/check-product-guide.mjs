@@ -221,7 +221,7 @@ export function checkEvent(env) {
 
 if (import.meta.main) {
   try {
-    if (process.argv[2] !== "--local" && ["pull_request", "merge_group"].includes(process.env.GITHUB_EVENT_NAME)) {
+    if (["pull_request", "merge_group"].includes(process.env.GITHUB_EVENT_NAME)) {
       checkEvent(process.env);
     } else {
       reportGuide(readFileSync(new URL(`../${guidePath}`, import.meta.url), "utf8"));

@@ -376,7 +376,7 @@ jobs:
 
       - name: Check Updex guide facts and docs impact
         working-directory: updex
-        run: make product-guide-check PRODUCT_GUIDE_ARGS=
+        run: make product-guide-check
 
   release-config:
     name: Release config
