@@ -22,7 +22,7 @@ baseline row B11):
 | Tool | Version | Where the repository pins it |
 | --- | --- | --- |
 | Go | 1.27 | `go.mod`: `go 1.27.<patch>`, a full version, the only Go pin ([ADR-0043](https://github.com/frostyard/core/blob/main/docs/adr/0043-pin-repository-tools-in-mise-and-name-the-verify-gate.md)) |
-| golangci-lint | 2.15.0 | `mise.toml`: `golangci-lint = "2.15.0"`; no workflow or Makefile pins another release |
+| golangci-lint | 2.16.0 | `mise.toml`: `golangci-lint = "2.16.0"`; no workflow or Makefile pins another release |
 
 The pair moves together. A golangci-lint release built with Go N comes
 before Go N. The repository-hygiene line proposes a bump as one core pull
