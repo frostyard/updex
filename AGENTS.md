@@ -119,7 +119,7 @@ amd64/arm64 builds. It requires `golangci-lint`, node, and `systemd-analyze` (in
 is a byte-identical copy of frostyard/core's script: change it in core, then
 copy it, never here. The lint
 step first runs `make lint-version-check`, which fails unless the installed
-`golangci-lint` matches the pin in `mise.toml` (currently 2.15.0) and was
+`golangci-lint` matches the pin in `mise.toml` (currently 2.16.0) and was
 built with a Go minor no older than `go.mod`'s `go` line (MAJOR.MINOR only: a
 patch release changes neither gofmt nor the typechecker; a `go.mod` without a
 readable `go` line fails the check) — the CI Lint job installs
