@@ -1559,5 +1559,5 @@ publisher at a time and cancels stale publishing runs so the newest successful
 push-triggered test result is the release that survives, while a run that will
 be skipped gets its own `snapshot-skipped-<run id>` group so it can neither
 cancel nor replace a publish.
-[frostyard/core ADR-0096](https://github.com/frostyard/core/pull/318) (in
-review) records this group expression.
+[frostyard/core ADR-0096](https://github.com/frostyard/core/blob/main/docs/adr/0096-cancel-a-rolling-dev-release-only-from-a-run-that-publishes.md)
+records this group expression.

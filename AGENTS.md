@@ -178,8 +178,8 @@ that will be skipped gets its own `snapshot-skipped-<run id>` group so it can
 neither cancel nor replace a publish. Checkout is pinned to the triggering
 `workflow_run.head_sha`, so publication always uses the exact commit whose
 Tests run succeeded. The newest successful test run supersedes older snapshot
-work. [frostyard/core ADR-0096](https://github.com/frostyard/core/pull/318) (in
-review) records this group expression.
+work. [frostyard/core ADR-0096](https://github.com/frostyard/core/blob/main/docs/adr/0096-cancel-a-rolling-dev-release-only-from-a-run-that-publishes.md)
+records this group expression.
 
 `.github/workflows/release.yml` runs only for tag pushes. After publishing the
 tagged release, it must request APT publication: a `repository_dispatch` of
@@ -253,7 +253,7 @@ trigger on `Tests` for `main`, and the job's
 — required by
 [frostyard/core ADR-0034](https://github.com/frostyard/core/blob/main/docs/adr/0034-cancel-stale-rolling-dev-releases.md)
 and recorded by
-[frostyard/core ADR-0096](https://github.com/frostyard/core/pull/318) (in review).
+[frostyard/core ADR-0096](https://github.com/frostyard/core/blob/main/docs/adr/0096-cancel-a-rolling-dev-release-only-from-a-run-that-publishes.md).
 `updex/manpage_hook_contract_test.go` pins the release man-page hook: it runs
 `go run ./cmd/updex-cli man` exactly as GoReleaser's before-hook
 `scripts/manpages.sh` does and asserts a `.TH UPDEX 1` roff page with a
