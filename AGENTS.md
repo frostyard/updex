@@ -170,12 +170,16 @@ fails a PR whose title (or lone commit subject) is not conventional. See
 
 `.github/workflows/snapshot.yml` publishes the singleton GoReleaser nightly
 release under the `dev` tag after successful `main` tests started by a push. Its
-`goreleaser-nightly` concurrency group must keep `cancel-in-progress: true`:
-overlapping runs delete and recreate the same release, then collide while
-uploading identically named assets. Checkout is pinned to the triggering
+top-level concurrency block must keep `cancel-in-progress: true`, with a group
+whose test is the same as the snapshot job's `if`: publishing runs share the
+`goreleaser-nightly` group, where overlapping runs delete and recreate the same
+release, then collide while uploading identically named assets, while a run
+that will be skipped gets its own `snapshot-skipped-<run id>` group so it can
+neither cancel nor replace a publish. Checkout is pinned to the triggering
 `workflow_run.head_sha`, so publication always uses the exact commit whose
 Tests run succeeded. The newest successful test run supersedes older snapshot
-work.
+work. [frostyard/core ADR-0096](https://github.com/frostyard/core/blob/main/docs/adr/0096-keep-runs-that-fail-the-publishing-test-out-of-the-group.md)
+records this group expression.
 
 `.github/workflows/release.yml` runs only for tag pushes. After publishing the
 tagged release, it must request APT publication: a `repository_dispatch` of
@@ -242,11 +246,14 @@ the glob syntax of the spec, and a full match of each glob against at least 1
 repository file, and `TestRiskPathsListCoversHighRiskFiles` requires that the list covers each named high-risk file. Core's validator is the authority. A rename or move of a
 listed file must update the list in the same PR.
 `updex/snapshot_workflow_contract_test.go` pins the snapshot contract above —
-the `goreleaser-nightly` group with boolean `cancel-in-progress: true`, the
-`workflow_run` trigger on `Tests` for `main`, and the job's
+the top-level concurrency group expression tied to the job's `if` with boolean
+`cancel-in-progress: true` and no job-level concurrency, the `workflow_run`
+trigger on `Tests` for `main`, and the job's
 `workflow_run.conclusion == 'success'` and `workflow_run.event == 'push'` guard
 — required by
-[frostyard/core ADR-0034](https://github.com/frostyard/core/blob/main/docs/adr/0034-cancel-stale-rolling-dev-releases.md).
+[frostyard/core ADR-0034](https://github.com/frostyard/core/blob/main/docs/adr/0034-cancel-stale-rolling-dev-releases.md)
+and recorded by
+[frostyard/core ADR-0096](https://github.com/frostyard/core/blob/main/docs/adr/0096-keep-runs-that-fail-the-publishing-test-out-of-the-group.md).
 `updex/manpage_hook_contract_test.go` pins the release man-page hook: it runs
 `go run ./cmd/updex-cli man` exactly as GoReleaser's before-hook
 `scripts/manpages.sh` does and asserts a `.TH UPDEX 1` roff page with a

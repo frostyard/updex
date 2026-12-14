@@ -1552,6 +1552,12 @@ singleton `dev` tag after a successful `Tests` workflow that a push to `main`
 started.
 GoReleaser's `nightly.keep_single_release` deletes and recreates that release,
 so concurrent runs race while uploading the same artifact names and fail with
-GitHub HTTP 422 `already_exists`. Workflow-level concurrency group
-`goreleaser-nightly` allows only one publisher at a time and cancels stale runs
-so the newest successful test result is the release that survives.
+GitHub HTTP 422 `already_exists`. The workflow-level concurrency block keeps
+`cancel-in-progress: true`, with a group whose test is the same as the snapshot
+job's `if`: publishing runs share `goreleaser-nightly`, which allows only one
+publisher at a time and cancels stale publishing runs so the newest successful
+push-triggered test result is the release that survives, while a run that will
+be skipped gets its own `snapshot-skipped-<run id>` group so it can neither
+cancel nor replace a publish.
+[frostyard/core ADR-0096](https://github.com/frostyard/core/blob/main/docs/adr/0096-keep-runs-that-fail-the-publishing-test-out-of-the-group.md)
+records this group expression.
