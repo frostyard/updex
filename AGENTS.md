@@ -169,7 +169,7 @@ fails a PR whose title (or lone commit subject) is not conventional. See
 ## Release Automation
 
 `.github/workflows/snapshot.yml` publishes the singleton GoReleaser nightly
-release under the `dev` tag after successful `main` tests. Its
+release under the `dev` tag after successful `main` tests started by a push. Its
 `goreleaser-nightly` concurrency group must keep `cancel-in-progress: true`:
 overlapping runs delete and recreate the same release, then collide while
 uploading identically named assets. Checkout is pinned to the triggering
@@ -244,7 +244,8 @@ listed file must update the list in the same PR.
 `updex/snapshot_workflow_contract_test.go` pins the snapshot contract above —
 the `goreleaser-nightly` group with boolean `cancel-in-progress: true`, the
 `workflow_run` trigger on `Tests` for `main`, and the job's
-`workflow_run.conclusion == 'success'` guard — required by
+`workflow_run.conclusion == 'success'` and `workflow_run.event == 'push'` guard
+— required by
 [frostyard/core ADR-0034](https://github.com/frostyard/core/blob/main/docs/adr/0034-cancel-stale-rolling-dev-releases.md).
 `updex/manpage_hook_contract_test.go` pins the release man-page hook: it runs
 `go run ./cmd/updex-cli man` exactly as GoReleaser's before-hook

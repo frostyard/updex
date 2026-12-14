@@ -1547,8 +1547,9 @@ or a render error leaves `release --clean` unchanged, so generated notes
 remain the fallback. `svu`, `make bump`, the rolling `dev` release, packaging,
 provenance and APT publication are unchanged.
 
-`.github/workflows/snapshot.yml` runs after successful `Tests` workflows on
-`main` and publishes a GoReleaser Pro nightly under the singleton `dev` tag.
+`.github/workflows/snapshot.yml` publishes a GoReleaser Pro nightly under the
+singleton `dev` tag after a successful `Tests` workflow that a push to `main`
+started.
 GoReleaser's `nightly.keep_single_release` deletes and recreates that release,
 so concurrent runs race while uploading the same artifact names and fail with
 GitHub HTTP 422 `already_exists`. Workflow-level concurrency group

@@ -23,8 +23,8 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: write
-    # Only run if the Tests workflow succeeded
-    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    # Only run after a successful Tests workflow on a push
+    if: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
