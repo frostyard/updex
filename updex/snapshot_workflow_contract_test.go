@@ -11,9 +11,10 @@ import (
 
 // TestSnapshotWorkflowCancelsStaleRollingReleases pins the rolling-dev-release
 // contract from frostyard/core ADR-0034 (and AGENTS.md "Release Automation"):
-// snapshot.yml runs after a successful Tests run on main, and every run shares
-// the goreleaser-nightly concurrency group with cancel-in-progress enabled so
-// concurrent GoReleaser uploads to the singleton dev release cannot collide.
+// snapshot.yml publishes after a successful Tests run on main that a push
+// started, and every run shares the goreleaser-nightly concurrency group with
+// cancel-in-progress enabled so concurrent GoReleaser uploads to the singleton
+// dev release cannot collide.
 func TestSnapshotWorkflowCancelsStaleRollingReleases(t *testing.T) {
 	data, err := os.ReadFile("../.github/workflows/snapshot.yml")
 	if err != nil {
@@ -81,8 +82,9 @@ func TestSnapshotWorkflowCancelsStaleRollingReleases(t *testing.T) {
 		t.Errorf("snapshot job permissions = %v, want exactly {contents: write} (core ADR-0071 B5)", job.Permissions)
 	}
 
-	if !strings.Contains(job.If, "github.event.workflow_run.conclusion == 'success'") {
-		t.Errorf("snapshot job guard = %q, want it to require github.event.workflow_run.conclusion == 'success' (core ADR-0034: only a successful Tests run publishes the dev release)", job.If)
+	const wantIf = "${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' }}"
+	if job.If != wantIf {
+		t.Errorf("snapshot job guard = %q, want exactly %q (core ADR-0034: only a successful Tests run started by a push publishes the dev release)", job.If, wantIf)
 	}
 
 	const wantRef = "${{ github.event.workflow_run.head_sha }}"
