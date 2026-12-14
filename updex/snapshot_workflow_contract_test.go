@@ -10,11 +10,12 @@ import (
 )
 
 // TestSnapshotWorkflowCancelsStaleRollingReleases pins the rolling-dev-release
-// contract from frostyard/core ADR-0034 (and AGENTS.md "Release Automation"):
-// snapshot.yml publishes after a successful Tests run on main that a push
-// started, and every run shares the goreleaser-nightly concurrency group with
-// cancel-in-progress enabled so concurrent GoReleaser uploads to the singleton
-// dev release cannot collide.
+// contract from frostyard/core ADR-0034 / ADR-0096 (and AGENTS.md "Release
+// Automation"): snapshot.yml publishes after a successful Tests run on main
+// that a push started; publishing runs share the goreleaser-nightly concurrency
+// group with cancel-in-progress enabled so concurrent GoReleaser uploads to the
+// singleton dev release cannot collide, while a run that will be skipped gets
+// its own group so it can neither cancel nor replace a publish.
 func TestSnapshotWorkflowCancelsStaleRollingReleases(t *testing.T) {
 	data, err := os.ReadFile("../.github/workflows/snapshot.yml")
 	if err != nil {
@@ -29,7 +30,7 @@ func TestSnapshotWorkflowCancelsStaleRollingReleases(t *testing.T) {
 				Branches  []string `yaml:"branches"`
 			} `yaml:"workflow_run"`
 		} `yaml:"on"`
-		Concurrency struct {
+		Concurrency *struct {
 			Group            string `yaml:"group"`
 			CancelInProgress any    `yaml:"cancel-in-progress"`
 		} `yaml:"concurrency"`
@@ -37,7 +38,11 @@ func TestSnapshotWorkflowCancelsStaleRollingReleases(t *testing.T) {
 		Jobs        map[string]struct {
 			If          string            `yaml:"if"`
 			Permissions map[string]string `yaml:"permissions"`
-			Steps       []struct {
+			Concurrency *struct {
+				Group            string `yaml:"group"`
+				CancelInProgress any    `yaml:"cancel-in-progress"`
+			} `yaml:"concurrency"`
+			Steps []struct {
 				Uses string         `yaml:"uses"`
 				With map[string]any `yaml:"with"`
 			} `yaml:"steps"`
@@ -47,13 +52,13 @@ func TestSnapshotWorkflowCancelsStaleRollingReleases(t *testing.T) {
 		t.Fatalf("parse snapshot workflow: %v", err)
 	}
 
-	if got := workflow.Concurrency.Group; got != "goreleaser-nightly" {
-		t.Errorf("concurrency.group = %q, want %q (core ADR-0034: nightlies share one group)", got, "goreleaser-nightly")
+	if workflow.Concurrency == nil {
+		t.Fatal("workflow-level concurrency is missing (core ADR-0096: the concurrency block must be at workflow level)")
 	}
 	// Parse the boolean, not the string: `cancel-in-progress: "true"` is a
 	// string YAML scalar and GitHub treats it differently from the boolean.
 	if got, ok := workflow.Concurrency.CancelInProgress.(bool); !ok || !got {
-		t.Errorf("concurrency.cancel-in-progress = %v (%T), want boolean true (core ADR-0034: cancel stale rolling dev releases)",
+		t.Errorf("workflow-level concurrency.cancel-in-progress = %v (%T), want boolean true (core ADR-0034: cancel stale rolling dev releases)",
 			workflow.Concurrency.CancelInProgress, workflow.Concurrency.CancelInProgress)
 	}
 
@@ -72,6 +77,9 @@ func TestSnapshotWorkflowCancelsStaleRollingReleases(t *testing.T) {
 	if !ok {
 		t.Fatal("snapshot workflow is missing the snapshot job (core ADR-0034)")
 	}
+	if job.Concurrency != nil {
+		t.Errorf("snapshot job concurrency = %+v, want none (core ADR-0096: the concurrency block belongs at workflow level)", *job.Concurrency)
+	}
 	// Least privilege (frostyard/core ADR-0071 row B5): the workflow grants
 	// nothing at the top, and the one job that publishes the dev release
 	// holds the only write scope it needs.
@@ -85,6 +93,11 @@ func TestSnapshotWorkflowCancelsStaleRollingReleases(t *testing.T) {
 	const wantIf = "${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' }}"
 	if job.If != wantIf {
 		t.Errorf("snapshot job guard = %q, want exactly %q (core ADR-0034: only a successful Tests run started by a push publishes the dev release)", job.If, wantIf)
+	}
+	wantCondition := strings.TrimSuffix(strings.TrimPrefix(job.If, "${{ "), " }}")
+	wantGroup := "${{ " + wantCondition + " && 'goreleaser-nightly' || format('snapshot-skipped-{0}', github.run_id) }}"
+	if got := workflow.Concurrency.Group; got != wantGroup {
+		t.Errorf("workflow-level concurrency.group = %q, want exactly %q (core ADR-0096: publishing runs share goreleaser-nightly and skipped runs get their own group keyed on the job's if)", got, wantGroup)
 	}
 
 	const wantRef = "${{ github.event.workflow_run.head_sha }}"

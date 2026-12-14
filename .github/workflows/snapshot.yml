@@ -13,8 +13,9 @@ permissions: {}
 
 # Nightlies replace the same dev tag and release. Cancel stale runs before a
 # newer one publishes so concurrent GoReleaser uploads cannot collide.
+# A run that will be skipped gets its own group, so it can neither cancel nor replace a publish.
 concurrency:
-  group: goreleaser-nightly
+  group: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && 'goreleaser-nightly' || format('snapshot-skipped-{0}', github.run_id) }}
   cancel-in-progress: true
 
 jobs:
