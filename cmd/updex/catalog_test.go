@@ -87,6 +87,9 @@ func TestRunCatalogAdd_JSONJoinReportsSDKErrorBeforeWriterFailure(t *testing.T) 
 	})
 	clix.Stdout = refusingJSONWriter{}
 	joined := runCatalogAdd(cmd, []string{"zoxide"})
+	if !errors.Is(sdkErr, refreshErr) || !errors.Is(joined, refreshErr) {
+		t.Fatalf("SDK error = %v, joined = %v, want both to wrap the injected refresh failure", sdkErr, joined)
+	}
 	assertJSONJoinOrderIsSDKFirst(t, joined, sdkErr)
 }
 
@@ -133,5 +136,8 @@ func TestRunCatalogRemove_JSONJoinReportsSDKErrorBeforeWriterFailure(t *testing.
 	})
 	clix.Stdout = refusingJSONWriter{}
 	joined := runCatalogRemove(cmd, []string{"zoxide"})
+	if !errors.Is(sdkErr, refreshErr) || !errors.Is(joined, refreshErr) {
+		t.Fatalf("SDK error = %v, joined = %v, want both to wrap the injected refresh failure", sdkErr, joined)
+	}
 	assertJSONJoinOrderIsSDKFirst(t, joined, sdkErr)
 }

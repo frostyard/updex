@@ -654,6 +654,13 @@ exit status before you parse stdout. The interactive download bar is off in JSON
 text mode it appears only when stderr is a terminal (under systemd the journal
 would otherwise receive raw carriage-return text).
 
+When a command has a result and fails, and the JSON document on stdout cannot
+be written too, the command returns both errors and prints the operation's own
+failure first, then the stdout write failure. This applies to `features check`,
+`update`, `enable`, `disable` and `rollback`, and to `catalog add` and
+`catalog remove`. A script that reads stderr sees the cause of the failure
+before the write error.
+
 `features update --json` reports `linked: true` for a transfer whose link this
 run moved, including one that needed no download because its image was already
 staged; the text table shows `linked` in its `STATUS` column for that row, not

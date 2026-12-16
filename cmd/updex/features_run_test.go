@@ -495,6 +495,41 @@ func TestFormatOrigin(t *testing.T) {
 	}
 }
 
+// setFeatureJSONJoinFlags prepares the globals the feature join tests share
+// and restores each one on cleanup: --definitions combined with --component
+// (which fails loadDomain with a fixed message), JSON output, a root EUID, and
+// Silent so no progress output leaves the fixture.
+func setFeatureJSONJoinFlags(t *testing.T) {
+	t.Helper()
+	oldDefinitions, oldComponent, oldJSONOutput, oldStdout := definitions, featureComponent, clix.JSONOutput, clix.Stdout
+	oldSilent, oldGetEUID := clix.Silent, getEUID
+	t.Cleanup(func() {
+		definitions = oldDefinitions
+		featureComponent = oldComponent
+		clix.JSONOutput = oldJSONOutput
+		clix.Stdout = oldStdout
+		clix.Silent = oldSilent
+		getEUID = oldGetEUID
+	})
+
+	definitions = t.TempDir()
+	featureComponent = "somecomponent"
+	clix.JSONOutput = true
+	clix.Silent = true
+	getEUID = func() int { return 0 }
+}
+
+// assertFeatureJSONJoinSDKFailure checks that the baseline SDK error is the
+// intended --definitions/--component rejection rather than any non-nil error.
+// The message carries no temp path, so the match is fixture independent.
+func assertFeatureJSONJoinSDKFailure(t *testing.T, sdkErr error) {
+	t.Helper()
+	const want = "cannot combine --definitions with --component"
+	if sdkErr.Error() != want {
+		t.Fatalf("baseline SDK error = %q, want %q", sdkErr, want)
+	}
+}
+
 // assertJSONJoinOrderIsSDKFirst checks the errors.Join(err, jsonErr) order
 // contract shared by the feature and catalog handlers: the diagnostic prints
 // the SDK error before the JSON writer failure. errors.Join separates the
@@ -502,6 +537,10 @@ func TestFormatOrigin(t *testing.T) {
 // writer sentinel must appear in the remainder after it. The writer identity
 // is checked with errors.Is so the assertion does not pin unrelated wrapper
 // text from the JSON encoder.
+//
+// Intended order for every covered JSON diagnostic (features check, update,
+// enable, disable, rollback; catalog add, remove): the SDK failure first, then
+// the JSON writer failure, as documented in docs/specs/cli-reference.md.
 func assertJSONJoinOrderIsSDKFirst(t *testing.T, joined, sdkErr error) {
 	t.Helper()
 	if joined == nil {
@@ -524,20 +563,7 @@ func assertJSONJoinOrderIsSDKFirst(t *testing.T, joined, sdkErr error) {
 // a failing enable and a JSON stdout that cannot be written are both reported,
 // the SDK error first.
 func TestRunFeaturesEnable_JSONJoinReportsSDKErrorBeforeWriterFailure(t *testing.T) {
-	oldDefinitions, oldComponent, oldJSONOutput, oldStdout := definitions, featureComponent, clix.JSONOutput, clix.Stdout
-	oldGetEUID := getEUID
-	t.Cleanup(func() {
-		definitions = oldDefinitions
-		featureComponent = oldComponent
-		clix.JSONOutput = oldJSONOutput
-		clix.Stdout = oldStdout
-		getEUID = oldGetEUID
-	})
-
-	definitions = t.TempDir()
-	featureComponent = "somecomponent" // combining the two makes loadDomain fail
-	clix.JSONOutput = true
-	getEUID = func() int { return 0 }
+	setFeatureJSONJoinFlags(t)
 
 	// Baseline: the SDK error alone, with a JSON writer that works.
 	var buf bytes.Buffer
@@ -548,6 +574,7 @@ func TestRunFeaturesEnable_JSONJoinReportsSDKErrorBeforeWriterFailure(t *testing
 	if sdkErr == nil {
 		t.Fatal("expected a non-nil SDK error on the --definitions + --component path")
 	}
+	assertFeatureJSONJoinSDKFailure(t, sdkErr)
 
 	clix.Stdout = refusingJSONWriter{}
 	joined := runFeaturesEnable(cmd, []string{"testfeature"})
@@ -559,20 +586,7 @@ func TestRunFeaturesEnable_JSONJoinReportsSDKErrorBeforeWriterFailure(t *testing
 // a failing disable and a JSON stdout that cannot be written are both
 // reported, the SDK error first.
 func TestRunFeaturesDisable_JSONJoinReportsSDKErrorBeforeWriterFailure(t *testing.T) {
-	oldDefinitions, oldComponent, oldJSONOutput, oldStdout := definitions, featureComponent, clix.JSONOutput, clix.Stdout
-	oldGetEUID := getEUID
-	t.Cleanup(func() {
-		definitions = oldDefinitions
-		featureComponent = oldComponent
-		clix.JSONOutput = oldJSONOutput
-		clix.Stdout = oldStdout
-		getEUID = oldGetEUID
-	})
-
-	definitions = t.TempDir()
-	featureComponent = "somecomponent" // combining the two makes loadDomain fail
-	clix.JSONOutput = true
-	getEUID = func() int { return 0 }
+	setFeatureJSONJoinFlags(t)
 
 	// Baseline: the SDK error alone, with a JSON writer that works.
 	var buf bytes.Buffer
@@ -583,6 +597,7 @@ func TestRunFeaturesDisable_JSONJoinReportsSDKErrorBeforeWriterFailure(t *testin
 	if sdkErr == nil {
 		t.Fatal("expected a non-nil SDK error on the --definitions + --component path")
 	}
+	assertFeatureJSONJoinSDKFailure(t, sdkErr)
 
 	clix.Stdout = refusingJSONWriter{}
 	joined := runFeaturesDisable(cmd, []string{"testfeature"})
@@ -594,20 +609,7 @@ func TestRunFeaturesDisable_JSONJoinReportsSDKErrorBeforeWriterFailure(t *testin
 // a failing rollback and a JSON stdout that cannot be written are both
 // reported, the SDK error first.
 func TestRunFeaturesRollback_JSONJoinReportsSDKErrorBeforeWriterFailure(t *testing.T) {
-	oldDefinitions, oldComponent, oldJSONOutput, oldStdout := definitions, featureComponent, clix.JSONOutput, clix.Stdout
-	oldGetEUID := getEUID
-	t.Cleanup(func() {
-		definitions = oldDefinitions
-		featureComponent = oldComponent
-		clix.JSONOutput = oldJSONOutput
-		clix.Stdout = oldStdout
-		getEUID = oldGetEUID
-	})
-
-	definitions = t.TempDir()
-	featureComponent = "somecomponent" // combining the two makes loadDomain fail
-	clix.JSONOutput = true
-	getEUID = func() int { return 0 }
+	setFeatureJSONJoinFlags(t)
 
 	// Baseline: the SDK error alone, with a JSON writer that works.
 	var buf bytes.Buffer
@@ -618,6 +620,7 @@ func TestRunFeaturesRollback_JSONJoinReportsSDKErrorBeforeWriterFailure(t *testi
 	if sdkErr == nil {
 		t.Fatal("expected a non-nil SDK error on the --definitions + --component path")
 	}
+	assertFeatureJSONJoinSDKFailure(t, sdkErr)
 
 	clix.Stdout = refusingJSONWriter{}
 	joined := runFeaturesRollback(cmd, []string{"testfeature"})
