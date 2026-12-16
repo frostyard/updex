@@ -115,13 +115,20 @@ Rules:
 
      ```yaml
      concurrency:
-       group: goreleaser-nightly
+       group: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && 'goreleaser-nightly' || format('snapshot-skipped-{0}', github.run_id) }}
        cancel-in-progress: true
      ```
 
+     Give the publishing job the same test as its `if`, and change the two
+     together. A run that fails that test then gets a group of its own, so it
+     neither cancels nor replaces a publication. This covers only tests on
+     values known when the run starts: a publishing job that is skipped because
+     a job it needs failed has already joined the publishing group
+     ([core ADR-0096](https://github.com/frostyard/core/blob/main/docs/adr/0096-keep-runs-that-fail-the-publishing-test-out-of-the-group.md)).
      Concurrency groups are repository-scoped, so do not substitute the
-     project name. Cancelling a stale run selects the newest tested `main`
-     commit and prevents overlapping uploads to the singleton release.
+     project name. Cancelling a stale run prevents overlapping uploads to the
+     singleton release. It selects the newest tested `main` commit, and repairs
+     a partly changed release, only when that newest run publishes.
 4. **Write the repo's agent surface** (CLAUDE.md/AGENTS.md per the repo's
    instruction-surface convention): build commands, architecture map,
    code-pattern rules — mirror updex's CLAUDE.md sections.
@@ -267,7 +274,8 @@ vulnerability that a Go patch release fixes:
   prefix so org packages sort together in the APT repository.
 - `make lint` silently skips if golangci-lint isn't installed — CI is the
   backstop, so don't treat a quiet local `make check` as proof lint ran.
-- Don't disable the snapshot workflow's `cancel-in-progress` — see step 3.
+- Don't disable the snapshot workflow's `cancel-in-progress`, and don't let a
+  run that fails the job's `if` join `goreleaser-nightly` — see step 3.
 - Don't trust `svu next` without a look at the commits: a `feat(deps)`
   Dependabot prefix makes it a minor bump — see "Before the tag".
 - Don't edit a release body before the release run ends:
