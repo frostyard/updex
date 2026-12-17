@@ -55,7 +55,8 @@ frostyard/core, see [org-adrs.md](org-adrs.md).
 - [ADR-0012](adr/0012-acmm-conformance-via-canonical-aliases.md) — Hive ACMM
   criteria are satisfied by committed relative symlinks to canonical content
   (`AGENTS.md`, `specs/`, `design/`) plus real trees for directory criteria;
-  the alias table lives in the ADR and `scripts/check-docs.mjs` guards it
+  the alias table lives in the ADR and `scripts/check-docs.mjs` guards it;
+  amended by ADR-0023 in 1 point (the Copilot review workflow)
 - [ADR-0013](adr/0013-bounded-rollback-staged-images-and-feature-dropins.md) —
   extends ADR-0005: staged image rollback backups stream to same-directory
   temp files instead of memory, rollback errors join with the original
@@ -118,6 +119,9 @@ frostyard/core, see [org-adrs.md](org-adrs.md).
   hang until `TimeoutStartSec=2h`); boot still does not wait
   for it, and a retry that finds the timer's run holding the lock fails and
   counts against the limit
+- [ADR-0023](adr/0023-request-no-copilot-review.md) — no workflow requests a
+  Copilot review; amends ADR-0012: `claude-code-review.yml` is deleted, and
+  updex loses that file as ACMM evidence
 
 ### Design
 

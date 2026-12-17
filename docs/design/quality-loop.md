@@ -1,7 +1,8 @@
 # Quality loop
 
 Living document. Rationale:
-[ADR-0012](../adr/0012-acmm-conformance-via-canonical-aliases.md).
+[ADR-0012](../adr/0012-acmm-conformance-via-canonical-aliases.md),
+[ADR-0023](../adr/0023-request-no-copilot-review.md).
 Contracts: [specs/pr-review-rubric.md](../specs/pr-review-rubric.md),
 [specs/pr-acceptance-metric.md](../specs/pr-acceptance-metric.md).
 `docs/quality.md` is a conformance alias for this file (ADR-0012); this page
@@ -36,14 +37,18 @@ PR template ──► review rubric ──► CI gates ──► corrections ─
 - **Review** — the [PR review rubric](../specs/pr-review-rubric.md) is the
   contract a review applies; the
   [review runbook](../../.github/prompts/review.prompt.md) is its
-  task-shaped form for agents. `Automated Copilot Code Review`
-  (`.github/workflows/claude-code-review.yml`) requests an advisory review
-  for each non-draft PR from a branch of this repository; it runs on
-  `pull_request`, and a fork PR is skipped because its token is read-only.
+  task-shaped form for agents. No workflow requests a Copilot review
+  ([ADR-0023](../adr/0023-request-no-copilot-review.md));
+  `updex/copilot_review_contract_test.go` guards this in part: it fails when
+  the text of a workflow file, comments included, contains the literal name
+  `copilot-pull-request-reviewer` or `@copilot` in any letter case. It does
+  not find an indirect request, such as a login built from parts or a request
+  made by a called script or action, so look for those when you review a
+  workflow change.
   Only the PR triage caller runs on `pull_request_target`
   ([frostyard/core pull_request_target policy](https://github.com/frostyard/core/blob/main/docs/design/pull-request-target-policy.md));
   `updex/pull_request_target_contract_test.go` fails for any other
-  workflow. Maintainers audit its findings and CI history
+  workflow. Maintainers audit review findings and CI history
   before merge and remain accountable for the decision.
 - **Gate** — [.github/workflows/ci.yml](../../.github/workflows/ci.yml)
   runs on every PR, every push to `main`, and every `merge_group` event so the
@@ -180,7 +185,8 @@ command used by `make ci`, read `go tool cover -func=coverage.out`, and bump
 
 ## References
 
-- Rationale: [ADR-0012](../adr/0012-acmm-conformance-via-canonical-aliases.md)
+- Rationale: [ADR-0012](../adr/0012-acmm-conformance-via-canonical-aliases.md),
+  [ADR-0023](../adr/0023-request-no-copilot-review.md)
 - Contracts: [specs/pr-review-rubric.md](../specs/pr-review-rubric.md),
   [specs/pr-acceptance-metric.md](../specs/pr-acceptance-metric.md)
 - Signals: [public metrics index](../metrics/README.md)
