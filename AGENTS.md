@@ -515,7 +515,9 @@ binary needs it on the host. The unit tests do not run it.
   5 minutes, at most 3 times in 12 hours (ADR-0022), and boot never waits for it
 - `components` — list discovered systemd-sysext components (refuses
   `-C`/`--definitions`: a definitions override is 1 flat directory with no
-  components)
+  components). Its local flag `-q`/`--quiet` prints only the names, one per
+  line, with no progress messages, and nothing at all when there are none;
+  errors are still reported, and `--json` stdout is the same with or without it
 - `daemon enable|disable|status` — enable/disable/inspect the auto-update
   timer and the boot-time `updex-suite-switch.service` (ADR-0021; enabled,
   never started, and disabled with the timer; a masked one is left alone; a

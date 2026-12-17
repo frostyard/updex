@@ -180,11 +180,12 @@ func TestRunFeaturesList_ReportsEmptyMessageFailure(t *testing.T) {
 }
 
 func TestRunComponents_ReportsOutputFailure(t *testing.T) {
-	oldDefinitions, oldJSONOutput := definitions, clix.JSONOutput
+	oldDefinitions, oldJSONOutput, oldQuiet := definitions, clix.JSONOutput, componentsQuiet
 	oldRoots := config.SearchRoots
 	t.Cleanup(func() {
 		definitions = oldDefinitions
 		clix.JSONOutput = oldJSONOutput
+		componentsQuiet = oldQuiet
 		config.SearchRoots = oldRoots
 	})
 
@@ -198,6 +199,7 @@ func TestRunComponents_ReportsOutputFailure(t *testing.T) {
 	writeFeatureFile(t, componentDir, "testfeature", true)
 	definitions = ""
 	clix.JSONOutput = false
+	componentsQuiet = false
 
 	var buf bytes.Buffer
 	okCmd := &cobra.Command{}
@@ -212,6 +214,11 @@ func TestRunComponents_ReportsOutputFailure(t *testing.T) {
 
 	if err := runComponents(cmdWithOut(t, &failingWriter{}), nil); !errors.Is(err, errOutputFailed) {
 		t.Fatalf("runComponents on a failing writer = %v, want %v", err, errOutputFailed)
+	}
+
+	componentsQuiet = true
+	if err := runComponents(cmdWithOut(t, &failingWriter{}), nil); !errors.Is(err, errOutputFailed) {
+		t.Fatalf("runComponents with --quiet on a failing writer = %v, want %v", err, errOutputFailed)
 	}
 }
 
