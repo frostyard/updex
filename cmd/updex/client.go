@@ -44,13 +44,21 @@ var erofsDumpRunner imagecompat.ErofsDumpRunner
 // SDK runs the real bootc; tests set a fake, so no test runs bootc.
 var bootcRunner imagecompat.BootcRunner
 
-// newClient creates a new updex client with the appropriate progress reporter.
+// newClient creates a new updex client with the progress reporter for the
+// current output mode.
 func newClient() *updex.Client {
+	return newClientWithReporter(newReporter())
+}
+
+// newClientWithReporter creates a new updex client that sends its progress and
+// warning events to progress. A command with a quiet mode of its own passes a
+// reporter.NoopReporter here instead of changing the process-wide clix.Silent.
+func newClientWithReporter(progress reporter.Reporter) *updex.Client {
 	clientConfig := updex.ClientConfig{
 		Definitions:     definitions,
 		Verify:          verify,
 		Verbose:         clix.Verbose,
-		Progress:        newReporter(),
+		Progress:        progress,
 		SysextRunner:    sysextRunner,
 		BootcRunner:     bootcRunner,
 		ErofsDumpRunner: erofsDumpRunner,

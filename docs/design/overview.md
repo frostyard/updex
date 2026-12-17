@@ -269,7 +269,9 @@ does not include the legacy default component; use `Features` with the
 default (empty) `Component` to see the full union, including anything still
 defined there. Because it is discovery over the search roots, it refuses a
 `ClientConfig.Definitions` override (`-C`/`--definitions`), which is 1 flat
-directory with no components.
+directory with no components. `components --quiet` is CLI-only formatting: the
+handler passes a no-op reporter to `newClientWithReporter`
+(`cmd/updex/client.go`) for that one client and leaves `clix.Silent` alone.
 
 ### Non-sysext transfers
 
@@ -1418,6 +1420,9 @@ updex features check [FEATURE...]       Check for available updates, for every e
 
 updex components                        List discovered systemd-sysupdate components
                                          (name, source dir, feature count)
+  -q, --quiet                           Print only the names, one per line, without
+                                         progress messages; nothing when there are
+                                         none (--json stdout is unchanged)
 
 updex catalog list                      List sysexts from configured catalogs
 updex catalog search <term>             Substring search across catalogs

@@ -81,6 +81,7 @@ sudo updex features update docker         # Update only the docker feature
 sudo updex features update --suite-switch # After a suite switch: link and merge the running suite's images
 updex features check docker               # Check only the docker feature
 updex components                          # List discovered named components
+updex components --quiet                  # Print only their names, one per line
 updex features list --component=docker    # Inspect one named component
 sudo updex features update --component=docker
 ```
@@ -89,6 +90,27 @@ Without `--component`, `features` commands use the union of the legacy default
 directory and discovered named components. The `--component` flag applies to
 every `features` subcommand and cannot be combined with `-C, --definitions`,
 which instead reads one explicit directory and bypasses discovery.
+
+`updex components` prints a table with the columns `COMPONENT`, `SOURCE` and
+`FEATURES`, or `No components discovered.` when there are none. For a script,
+`-q, --quiet` prints only the component names on stdout, one per line and
+sorted by name, with no header:
+
+```bash
+updex components --quiet | while read -r name; do
+  updex features check --component="$name"
+done
+```
+
+- `--quiet` writes no progress messages to stderr. With no components it
+  prints nothing on stdout or stderr and exits 0.
+- Errors are not hidden: a failed command still writes the error to stderr and
+  exits non-zero.
+- With `--json`, stdout is the same JSON document with or without `--quiet`
+  (`[]` when there are no components); `--quiet` then only removes the progress
+  events from stderr.
+- `--quiet` is a flag of `components` only. The global `-s, --silent` removes
+  the progress messages and keeps the table.
 
 ### Naming features
 
