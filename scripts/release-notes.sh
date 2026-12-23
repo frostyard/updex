@@ -6,6 +6,7 @@
 # Prints a bare argument such as "--release-notes=/tmp/curated.md" when a
 # stable tag has a previous reachable stable tag and a non-empty valid render.
 # The workflow inserts the separating space only when this output is present.
+# Renderer stdout is redirected to stderr, so stdout holds only that argument.
 # Prints nothing (exit 0) for an
 # unsupported tag, a missing previous tag, an empty render or any render error,
 # so the caller keeps the existing generated-notes path. It never creates a
@@ -64,6 +65,13 @@ if ! command -v node >/dev/null 2>&1; then
   echo "release-notes: node is unavailable; generated notes remain" >&2
   exit 0
 fi
+# A previous run's files must never stand in for this render, and renderer
+# stdout is diagnostics: keep it off selector stdout, which carries only the
+# optional argument.
+if ! rm -f "$notes" "$manifest_out"; then
+  echo "release-notes: could not clear previous notes; generated notes remain" >&2
+  exit 0
+fi
 if node scripts/changelog.mjs render \
   --manifest "$manifest" \
   --stream "$stream" \
@@ -72,10 +80,11 @@ if node scripts/changelog.mjs render \
   --version "${tag#v}" \
   --date "$release_date" \
   --output "$notes" \
-  --manifest-output "$manifest_out"; then
+  --manifest-output "$manifest_out" >&2; then
   if [ -s "$notes" ]; then
     printf '%s\n' "--release-notes=$notes"
   fi
 else
+  rm -f "$notes" "$manifest_out" 2>/dev/null || true
   echo "release-notes: rendered notes were not used; generated notes remain" >&2
 fi
