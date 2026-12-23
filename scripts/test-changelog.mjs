@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import {
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -721,6 +722,80 @@ test("release selector falls back without partial args on output or tool errors"
   assert.ok(workflow.includes("format(' {0}', steps.notes.outputs.extra)"));
 });
 
+function fakeRendererCase(body, previous) {
+  const repo1 = releaseRepo();
+  git(repo1.root, "tag", "v1.0.0");
+  const target = commitAt(repo1.root, "2026-03-04T05:06:07Z", "feat: fake target", { "src/a.js": "one\n" });
+  const out = join(repo1.root, "out");
+  mkdirSync(out, { recursive: true });
+  if (previous) {
+    writeFileSync(join(out, "curated-release-notes.md"), "stale notes\n");
+    writeFileSync(join(out, "curated-release-notes.json"), "{}\n");
+  }
+  writeFileSync(join(repo1.root, "scripts/changelog.mjs"), body);
+  const completed = spawnSync(
+    "sh",
+    [join(repo, "scripts", "release-notes.sh"), ".github/changelog.json", "stable", "v1.1.0", target, out],
+    { cwd: repo1.root, encoding: "utf8" }
+  );
+  return { completed, out };
+}
+
+const noisy = `import { writeFileSync } from "node:fs";
+const args = process.argv;
+const get = (name) => args[args.indexOf(name) + 1];
+console.log("noise line one\\n--release-notes=/evil\\nnoise line three");
+console.error("fake renderer diagnostic");
+`;
+
+test("release-notes.sh keeps renderer stdout off the selector argument on success", () => {
+  const { completed, out } = fakeRendererCase(
+    noisy + `writeFileSync(get("--output"), "## notes\\n- item\\n");\nwriteFileSync(get("--manifest-output"), "{}\\n");\n`,
+    true
+  );
+  assert.equal(completed.status, 0, completed.stderr);
+  assert.equal(completed.stdout, `--release-notes=${join(out, "curated-release-notes.md")}\n`);
+  assert.match(completed.stderr, /fake renderer diagnostic/);
+  assert.match(completed.stderr, /noise line three/);
+  assert.equal(readFileSync(join(out, "curated-release-notes.md"), "utf8"), "## notes\n- item\n");
+});
+
+for (const code of [1, 124]) {
+  test(`release-notes.sh emits nothing when the renderer fails with ${code} after partial output`, () => {
+    const { completed, out } = fakeRendererCase(
+      noisy + `writeFileSync(get("--output"), "partial\\n");\nprocess.exit(${code});\n`,
+      true
+    );
+    assert.equal(completed.status, 0, completed.stderr);
+    assert.equal(completed.stdout, "");
+    assert.match(completed.stderr, /fake renderer diagnostic/);
+    assert.match(completed.stderr, /rendered notes were not used; generated notes remain/);
+    assert.equal(existsSync(join(out, "curated-release-notes.md")), false);
+    assert.equal(existsSync(join(out, "curated-release-notes.json")), false);
+  });
+}
+
+test("release-notes.sh does not trust a stale file when the renderer succeeds without output", () => {
+  const { completed } = fakeRendererCase(noisy, true);
+  assert.equal(completed.status, 0, completed.stderr);
+  assert.equal(completed.stdout, "");
+});
+
+test("release-notes.sh keeps the exit-0 fallback when old output cannot be cleared", () => {
+  const repo1 = releaseRepo();
+  git(repo1.root, "tag", "v1.0.0");
+  const target = commitAt(repo1.root, "2026-03-04T05:06:07Z", "feat: fake target", { "src/a.js": "one\n" });
+  const out = join(repo1.root, "out");
+  mkdirSync(join(out, "curated-release-notes.json"), { recursive: true });
+  const completed = spawnSync(
+    "sh",
+    [join(repo, "scripts", "release-notes.sh"), ".github/changelog.json", "stable", "v1.1.0", target, out],
+    { cwd: repo1.root, encoding: "utf8" }
+  );
+  assert.equal(completed.status, 0, completed.stderr);
+  assert.equal(completed.stdout, "");
+  assert.match(completed.stderr, /generated notes remain/);
+});
 
 test("advisory workflow limits label events and keeps meaningful checks", () => {
   const workflow = readFileSync(join(repo, ".github/workflows/changelog.yml"), "utf8");
