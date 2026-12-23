@@ -66,3 +66,37 @@ func TestRootRequiredDryRunExamplesUseSudo(t *testing.T) {
 		})
 	}
 }
+
+// TestFeaturesUpdateHelpExplainsOutcomes pins the meaning, not the wording, of
+// the update help about activation and skipped runs (ADR-0016, 0018, 0021, 0022).
+func TestFeaturesUpdateHelpExplainsOutcomes(t *testing.T) {
+	t.Parallel()
+
+	long := strings.Join(strings.Fields(newFeaturesUpdateCmd().Long), " ")
+	for _, want := range []string{
+		"does not mean the new version is running",
+		"--no-refresh does not ask for immediate activation",
+		"refresh can also be skipped",
+		"next boot",
+		"exit 0 does not mean",
+		"lock",
+		"unreachable update sources are the only failure",
+		"failed refresh",
+		"tries a refresh",
+		"the new image is linked",
+		"does not by itself show what was linked",
+		"a successful refresh would activate",
+		"partial source failure",
+		"interactive shell",
+		"--suite-switch run keeps the error",
+	} {
+		if !strings.Contains(long, want) {
+			t.Errorf("features update help does not contain %q:\n%s", want, long)
+		}
+	}
+	for _, bad := range []string{"and refreshes, so", "whenever all sources", "failed to download or link, it is not"} {
+		if strings.Contains(long, bad) {
+			t.Errorf("features update help still promises %q", bad)
+		}
+	}
+}
