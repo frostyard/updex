@@ -212,27 +212,49 @@ a masked feature, and a feature that is not enabled are errors: the whole run
 fails and nothing is downloaded, linked, vacuumed or refreshed.
 
 OPTIONS:
-  --no-refresh    Skip running systemd-sysext refresh after update
+  --no-refresh    Skip running systemd-sysext refresh after update; this
+                  does not request immediate activation
   --no-vacuum     Skip removing old versions after update
   --suite-switch  Update only the features whose sysext link points to an
-                  image of another suite, then refresh (see below)
+                  image of another suite, then try a refresh (see below)
 
 --suite-switch is for the first boot after a suite switch (for example a
 bootc switch from Debian trixie, VERSION_ID 13, to forky, 14). A transfer
 whose target pattern has %w then still links the old suite's image, which
 systemd-sysext refuses, so the feature is missing. The run selects every
 enabled feature with such a link, updates exactly those features (download
-when needed, link through the usual checks) and refreshes, so the running
-suite's image is merged on this boot. When no link points to another suite,
-it does nothing: no lock, no download, no refresh and no last-run record.
-It takes no FEATURE argument and cannot be combined with --no-refresh. The
-packaged updex-suite-switch.service runs it at every boot and, when the run
+when needed, link through the usual checks) and tries a refresh. If the
+refresh completes and the new image is linked, the running suite's image is
+merged on this boot. An image that is not linked is not merged; if the refresh
+is skipped, a linked image waits for the next boot. A download or link error
+still fails the run, but does not by itself show what was linked or whether
+the refresh ran: check the output and 'updex features list'. When no link
+points to another suite, it does nothing: no lock, no download, no refresh and
+no last-run record. It takes no FEATURE argument and cannot be combined with
+--no-refresh. The packaged updex-suite-switch.service runs it at every boot and, when the run
 fails, runs it again 5 minutes later, at most 3 times in 12 hours.
 
 Unless --no-refresh is set, a warning first lists the other sysexts (those
 outside the features this run updates, such as a disabled feature or an
 enabled feature the run does not name) that are linked to a version the host
-does not run and that the refresh activates too.
+does not run and that a successful refresh would activate too.
+
+WHAT SUCCESS MEANS:
+A download or a link does not mean the new version is running. A run links a
+version for the next boot; only a completed systemd-sysext refresh or a
+reboot merges it. --no-refresh does not ask for immediate activation, and a
+refresh can also be skipped (the output says why), which leaves the linked
+update for the next boot. A skipped refresh is not by itself a failure, and
+exit 0 does not mean any feature was updated or is running the new version.
+Check RUNNING and LINKED in 'updex features list'.
+
+Under systemd (for example updex-update.service), a normal run can log a
+skip and exit 0, with nothing updated, when another updex operation holds the
+lock, or when unreachable update sources are the only failure. A partial
+source failure, where some sources answered, still fails the run, and so can
+a failed refresh. At an interactive shell
+both cases are errors. A --suite-switch run keeps the error in both cases, so
+the packaged service can retry.
 
 Use --dry-run (global flag) to preview downloads, installs, refreshes, and
 vacuum removals without modifying filesystem or sysext state.
