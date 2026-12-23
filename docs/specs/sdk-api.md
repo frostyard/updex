@@ -821,7 +821,22 @@ and Lstat rules by
   (with the drop-in dir and component dir removed if empty), and a re-add's
   previous `.transfer`/`.feature`/`00-updex.conf`, matching staged images, and
   sysext link target are restored. Rollback errors are joined with the original
-  operation error so neither failure is hidden. With
+  operation error so neither failure is hidden. When the final refresh is
+  what failed, the returned `Enable.NextActionMessage` is replaced with
+  catalog-add advice instead of the standalone enable text: after a
+  successful rollback it says to address the refresh problem and retry the
+  add (a fresh add's generated definitions and created images and links
+  were removed, with staged images and links that existed before left in place; a re-add's
+  previous state was restored on disk); after a failed rollback it reports
+  the rollback as incomplete or uncertain and names the definition paths.
+  It never claims the feature is enabled or that a reboot activates it, and
+  does not infer the live merge state; a refresh error wrapping
+  `sysext.ErrActivationIncomplete` keeps that identity and is noted as
+  merged-before-failure. Only the generated transfer is snapshotted, but
+  enable installs every active transfer of the feature: when other active
+  transfers of the feature exist, their staged images and links are not
+  rolled back, so the advice reports the rollback as incomplete or uncertain
+  and names them. With
   `DryRun: true` it reports the target paths (conflict check still runs)
   and skips the writes and the enable.
 - `CatalogRemove` validates the name and finds the owning repo: the

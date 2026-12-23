@@ -510,7 +510,12 @@ file under `/etc/updex/catalogs.d/`, `/run/updex/catalogs.d/`,
 paths winning per filename; the [configuration reference](config-reference.md#catalog-files-catalog)
 lists every key. After adding a sysext, ordinary `features` commands and the
 daemon manage it; the [SDK API reference](sdk-api.md#cataloglist--catalogadd--catalogremove)
-covers ownership and rollback.
+covers ownership and rollback. If the final sysext refresh of `catalog add`
+fails, the add is rolled back, the command exits nonzero, and the error text (and, with `--json`,
+`enable.next_action_message`) tells you to fix the refresh problem and retry
+the add; if the rollback itself failed, it says the rollback is incomplete or
+uncertain instead (also when the feature has other active transfers, whose
+staged images and links the add does not roll back).
 
 ### Unsigned catalogs
 

@@ -268,7 +268,7 @@ func runCatalogAdd(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if err != nil {
-		return err
+		return withCatalogAddGuidance(err, result)
 	}
 
 	if result.DryRun {
@@ -283,6 +283,26 @@ func runCatalogAdd(cmd *cobra.Command, args []string) error {
 	}
 
 	return nil
+}
+
+// guidedError keeps the original error (identity and joined rollback
+// errors) and appends recovery guidance to its text.
+type guidedError struct {
+	err      error
+	guidance string
+}
+
+func (e *guidedError) Error() string { return e.err.Error() + "\n" + e.guidance }
+func (e *guidedError) Unwrap() error { return e.err }
+
+// withCatalogAddGuidance appends the catalog-specific recovery advice that
+// CatalogAdd computed for a failed final refresh, so text callers see it
+// too. Other failures are returned unchanged.
+func withCatalogAddGuidance(err error, result *updex.CatalogAddResult) error {
+	if result == nil || result.Enable == nil || result.Enable.RefreshError == "" || result.Enable.NextActionMessage == "" {
+		return err
+	}
+	return &guidedError{err: err, guidance: result.Enable.NextActionMessage}
 }
 
 func runCatalogRemove(cmd *cobra.Command, args []string) error {

@@ -337,6 +337,20 @@ func (c *Client) CatalogAdd(ctx context.Context, name string, opts CatalogAddOpt
 	}()
 	c.msg("Added %s/%s to %s", repo.Name, name, dir)
 
+	// enable installs every active transfer of the feature, but only the
+	// generated one is snapshotted. Note the others so a failed refresh
+	// does not claim a clean rollback over their staged images and links.
+	var unsnapshotted []string
+	if features, domain, err := c.loadDomain(repo.Component); err != nil {
+		unsnapshotted = append(unsnapshotted, "(unknown: could not load definitions: "+err.Error()+")")
+	} else {
+		for _, t := range splitFeatureTransfers(features, domain, name, true).active {
+			if t.Component != name {
+				unsnapshotted = append(unsnapshotted, t.Component)
+			}
+		}
+	}
+
 	enableResult, err := c.enableFeature(ctx, name, EnableFeatureOptions{
 		Now:       true,
 		NoRefresh: opts.NoRefresh,
@@ -344,10 +358,41 @@ func (c *Client) CatalogAdd(ctx context.Context, name string, opts CatalogAddOpt
 	})
 	result.Enable = enableResult
 	if err != nil {
-		return fail(err)
+		rollbackErr := rollback()
+		if enableResult != nil && enableResult.RefreshError != "" {
+			enableResult.NextActionMessage = catalogRefreshFailureAdvice(name, result, existedBefore, err, rollbackErr, unsnapshotted)
+		}
+		return result, errors.Join(err, rollbackErr)
 	}
 
 	return result, nil
+}
+
+// catalogRefreshFailureAdvice replaces the standalone-enable advice after a
+// catalog add whose final refresh failed. EnableFeature's own message says
+// the feature is enabled and a reboot will activate it, which is false once
+// the add has been rolled back. It reports the on-disk outcome only; it
+// does not infer the live merge state, except to repeat that the refresh
+// itself reported ErrActivationIncomplete.
+func catalogRefreshFailureAdvice(name string, result *CatalogAddResult, existedBefore bool, refreshErr, rollbackErr error, unsnapshotted []string) string {
+	var msg string
+	if rollbackErr == nil && len(unsnapshotted) > 0 {
+		msg = fmt.Sprintf("Catalog add of '%s' failed at the sysext refresh. Its definitions were rolled back, but the rollback is incomplete or uncertain: the feature also installs other transfers (%s) that the add does not snapshot, so their staged images and sysext links may remain on disk. Inspect the staged images and sysext links for those transfers and remove them if unwanted, address the refresh problem, then retry the add. Do not assume the feature is installed, active or restored", name, strings.Join(unsnapshotted, ", "))
+	} else if rollbackErr != nil {
+		msg = fmt.Sprintf("Catalog add of '%s' failed at the sysext refresh and its rollback is incomplete or uncertain: the on-disk state may be partly restored. Inspect %s, %s and the sysext links and staged images, and resolve the rollback errors reported with this failure before retrying", name, result.TransferFile, result.FeatureFile)
+		if existedBefore {
+			msg += "; previous definitions existed and were not confirmed restored"
+		}
+		msg += ". Do not assume the feature is installed, active or restored"
+	} else if existedBefore {
+		msg = fmt.Sprintf("Catalog add of '%s' failed at the sysext refresh and was rolled back: the previous definitions were restored on disk, together with any staged images and sysext link that existed before the add. Address the refresh problem and retry the add", name)
+	} else {
+		msg = fmt.Sprintf("Catalog add of '%s' failed at the sysext refresh and was rolled back: the definitions this add generated and the staged images and links it created were removed. Staged images or a sysext link that already existed before the add were left in place. Address the refresh problem and retry the add", name)
+	}
+	if errors.Is(refreshErr, sysext.ErrActivationIncomplete) {
+		msg += ". The refresh reported that extensions were merged before activation failed; the live merge state is not known to match the restored files"
+	}
+	return msg
 }
 
 // fileSnapshot captures a file's contents (or its absence) so a failed
