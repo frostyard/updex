@@ -122,6 +122,9 @@ frostyard/core, see [org-adrs.md](org-adrs.md).
 - [ADR-0023](adr/0023-request-no-copilot-review.md) — no workflow requests a
   Copilot review; amends ADR-0012: `claude-code-review.yml` is deleted, and
   updex loses that file as ACMM evidence
+- [ADR-0024](adr/0024-give-contributors-their-own-guide.md) —
+  `CONTRIBUTING.md` is a regular file for contributors, not an alias; amends
+  ADR-0012
 
 ### Design
 
@@ -192,6 +195,7 @@ criteria and the other fleet repos name these exact paths (ADR-0012):
   `TEMPLATE.md` files are excluded.
 - Conformance alias symlinks (`docs/quality.md`, `docs/metrics.md`,
   `docs/review-rubric.md`, and the root-level `CLAUDE.md`/`GEMINI.md`/
-  `CONTRIBUTING.md`/`.cursorrules`) are not docs: they are not indexed here
+  `.cursorrules`) are not docs: they are not indexed here
   and are edited only through their canonical targets
-  ([ADR-0012](adr/0012-acmm-conformance-via-canonical-aliases.md)).
+  ([ADR-0012](adr/0012-acmm-conformance-via-canonical-aliases.md), amended by
+  [ADR-0024](adr/0024-give-contributors-their-own-guide.md)).

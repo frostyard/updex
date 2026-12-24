@@ -81,6 +81,16 @@ func TestRepositoryBaselineB1CanonicalInstructions(t *testing.T) {
 	canonical := repositoryFile(t, "AGENTS.md")
 	requireRegularFile(t, canonical)
 
+	// The contributor guide is a file of its own, not an alias (ADR-0024).
+	requireRegularFile(t, repositoryFile(t, "CONTRIBUTING.md"))
+	staged, err := exec.Command("git", "-C", "..", "ls-files", "-s", "--", "CONTRIBUTING.md").Output()
+	if err != nil {
+		t.Fatalf("row B1: git ls-files -s CONTRIBUTING.md: %v", err)
+	}
+	if !strings.HasPrefix(string(staged), "100644 ") {
+		t.Errorf("row B1: CONTRIBUTING.md must be tracked as a regular file (100644), index is %q", staged)
+	}
+
 	aliases := []string{
 		"CLAUDE.md",
 		"GEMINI.md",

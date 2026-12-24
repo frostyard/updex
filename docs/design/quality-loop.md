@@ -117,10 +117,13 @@ PR template ──► review rubric ──► CI gates ──► corrections ─
     runs `go vet`, and cross-builds the supported Linux architectures. It
     has read-only permissions, persists no credentials, and never modifies
     repository state; a failure is a signal for maintainer investigation.
-- **Learn** — corrections land in
+- **Learn** — a test that catches the mistake is its record. Only a lesson
+  worth keeping that no test can catch goes to
   [.memory/corrections/](../../.memory/README.md) (1 file for each record,
-  five-field schema, never removed or renamed) and are promoted into `AGENTS.md`, docs, or skills;
-  promotion is the only sanctioned duplication. Session continuity lives in
+  five-field schema, never removed or renamed;
+  [core ADR-0098](https://github.com/frostyard/core/blob/main/docs/adr/0098-let-tests-serve-as-correction-records.md)).
+  Records are promoted into `AGENTS.md`, docs, or skills; promotion is the only
+  sanctioned duplication. Session continuity lives in
   [.claude/session-summary.md](../../.claude/session-summary.md).
 - **Enforce mechanically** — [.claude/settings.json](../../.claude/settings.json)
   denies the forbidden acts at the tool layer: merging PRs (`gh pr merge`),
@@ -186,7 +189,9 @@ command used by `make ci`, read `go tool cover -func=coverage.out`, and bump
 ## References
 
 - Rationale: [ADR-0012](../adr/0012-acmm-conformance-via-canonical-aliases.md),
-  [ADR-0023](../adr/0023-request-no-copilot-review.md)
+  [ADR-0023](../adr/0023-request-no-copilot-review.md),
+  [ADR-0024](../adr/0024-give-contributors-their-own-guide.md) (the contributor
+  guide)
 - Contracts: [specs/pr-review-rubric.md](../specs/pr-review-rubric.md),
   [specs/pr-acceptance-metric.md](../specs/pr-acceptance-metric.md)
 - Signals: [public metrics index](../metrics/README.md)

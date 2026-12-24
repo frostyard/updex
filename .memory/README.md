@@ -47,12 +47,19 @@ Contract:
   does not resolve to a commit fails, and a `BASE` that predates this gate
   skips the comparison with a notice; an empty `BASE` runs no comparison and
   says nothing.
-- `promoted_to` starts empty; when a correction graduates into
+- `promoted_to` names the `AGENTS.md` rule when the pull request that adds the
+  record also adds that rule. Otherwise it starts empty; when a correction
+  graduates into
   [AGENTS.md](../AGENTS.md), a doc under [docs/](../docs/README.md), or a
   skill, set it to that path. Promotion is the only sanctioned duplication —
   the `frostyard-repo-docs` maintenance pass drains this inbox.
-- A blocking review point adds 1 record file in the pull request that fixes
-  it, next to the guard that catches it.
+- A blocking review fix adds a guard in the same PR: a test that fails
+  without the fix (preferred), or an `AGENTS.md` rule when no test can catch
+  it. The test is the record. A fix that only corrects wording in a document
+  needs no guard. Write a correction record only for a lesson worth keeping
+  that a test cannot catch; if a blocker warrants one, add it in the fixing PR
+  and name the PR and review in `evidence`
+  ([frostyard/core ADR-0098](https://github.com/frostyard/core/blob/main/docs/adr/0098-let-tests-serve-as-correction-records.md)).
 - Session continuity (what a later session needs to resume unfinished work)
   goes in [.claude/session-summary.md](../.claude/session-summary.md), not
   here.

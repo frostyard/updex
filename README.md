@@ -97,7 +97,8 @@ same static checks without writing to the tree, for a read-only review.
 
 ## Where to go next
 
-- [AGENTS.md](AGENTS.md): the rules for agents and contributors.
+- [CONTRIBUTING.md](CONTRIBUTING.md): build, test and propose a change.
+- [AGENTS.md](AGENTS.md): the detailed rules for agents and contributors.
 - [docs/README.md](docs/README.md): the decisions, designs, specs and plans.
 - [CLI reference](docs/specs/cli-reference.md): every command, flag and message.
 - [Configuration reference](docs/specs/config-reference.md): `.transfer`, `.feature` and `.catalog` files.

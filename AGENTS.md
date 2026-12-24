@@ -8,16 +8,18 @@ that do not ship `systemd-sysupdate`. Start at [docs/README.md](docs/README.md);
 read [docs/design/overview.md](docs/design/overview.md) and the specs under
 `docs/specs/` for codebase context before performing tasks.
 
-This file (`AGENTS.md`) is the CANONICAL agent instructions **and** the
-contributing guide — `CLAUDE.md`, `GEMINI.md`, `CONTRIBUTING.md`,
-`.cursorrules`, and `.github/copilot-instructions.md` are symlinks to it, and
-`.claude/skills` symlinks to `.agents/skills/`
+This file (`AGENTS.md`) is the CANONICAL agent instructions — `CLAUDE.md`,
+`GEMINI.md`, `.cursorrules`, and `.github/copilot-instructions.md` are
+symlinks to it, and `.claude/skills` symlinks to `.agents/skills/`
 ([ADR-0012](docs/adr/0012-acmm-conformance-via-canonical-aliases.md); pattern
 from
 [frostyard/core ADR-0002](https://github.com/frostyard/core/blob/main/docs/adr/0002-agent-portable-instruction-surface.md)
 and
 [ADR-0029](https://github.com/frostyard/core/blob/main/docs/adr/0029-acmm-conformance-via-canonical-aliases.md)).
 Edit only the canonical paths; keep content tool-agnostic.
+[CONTRIBUTING.md](CONTRIBUTING.md) stays a regular file here, whatever an older
+synced skill says
+([ADR-0024](docs/adr/0024-give-contributors-their-own-guide.md)).
 
 ## Skills (follow these for common tasks)
 
@@ -1359,14 +1361,15 @@ byte-identical copy of frostyard/core's script: change it in core, then copy
 it, never here.
 
 **conformance aliases** Conformance alias symlinks are listed in
-[ADR-0012](docs/adr/0012-acmm-conformance-via-canonical-aliases.md) — edit
+[ADR-0012](docs/adr/0012-acmm-conformance-via-canonical-aliases.md), as amended
+by [ADR-0024](docs/adr/0024-give-contributors-their-own-guide.md) — edit
 their canonical targets, never the aliases. `docs/review-rubric.md`,
 `docs/metrics.md`, and `docs/quality.md` resolve to
 [docs/specs/pr-review-rubric.md](docs/specs/pr-review-rubric.md),
 [docs/specs/pr-acceptance-metric.md](docs/specs/pr-acceptance-metric.md), and
 [docs/design/quality-loop.md](docs/design/quality-loop.md).
 
-**session handoffs** Use `.claude/session-summary.md` for concise context needed to continue unfinished work in a later session. Fold durable architecture decisions and non-obvious lessons into the right `docs/` page, or drop them in the `.memory/` inbox (the single learnings inbox, 1 record file each under `.memory/corrections/`, drained into `docs/`).
+**session handoffs** Use `.claude/session-summary.md` for concise context needed to continue unfinished work in a later session. Fold durable architecture decisions and non-obvious lessons into the right `docs/` page. A test that catches a mistake is its record; only a lesson worth keeping that no test can catch goes to the `.memory/` inbox (the single learnings inbox, 1 record file each under `.memory/corrections/`, drained into `docs/`; [core ADR-0098](https://github.com/frostyard/core/blob/main/docs/adr/0098-let-tests-serve-as-correction-records.md)).
 
 ## Pull requests
 

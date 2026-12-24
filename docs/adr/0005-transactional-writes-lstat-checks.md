@@ -89,5 +89,5 @@ code that writes to managed definition paths.
   temp-file-plus-rename so the write itself never follows a link)
 - Shapes: [design/overview.md — Catalogs](../design/overview.md#catalogs-catalog-updexcataloggo),
   [design/overview.md — Auto-update daemon](../design/overview.md#auto-update-daemon),
-  [CONTRIBUTING.md — Security](../../CONTRIBUTING.md#security)
+  [AGENTS.md — Security](../../AGENTS.md#security)
 - Builds on: [ADR-0003](0003-catalog-ownership-marker.md)
