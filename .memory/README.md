@@ -56,7 +56,8 @@ Contract:
 - A blocking review fix adds a guard in the same PR: a test that fails
   without the fix (preferred), or an `AGENTS.md` rule when no test can catch
   it. The test is the record. A fix that only corrects wording in a document
-  needs no guard. Write a correction record only for a lesson worth keeping
+  needs no guard
+  ([frostyard/core ADR-0099](https://github.com/frostyard/core/blob/main/docs/adr/0099-accept-corrected-wording-without-a-guard.md)). Write a correction record only for a lesson worth keeping
   that a test cannot catch; if a blocker warrants one, add it in the fixing PR
   and name the PR and review in `evidence`
   ([frostyard/core ADR-0098](https://github.com/frostyard/core/blob/main/docs/adr/0098-let-tests-serve-as-correction-records.md)).

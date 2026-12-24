@@ -36,11 +36,12 @@ Write the title as `type(scope): summary`, for example
 `docs`, `refactor`, `test`, `chore`, `ci`, `build`, `perf`, `style` or `revert`;
 the scope is the part you changed.
 
-If you change how updex behaves, also update the guide in
-[`website/index.md`](website/index.md), or explain why not in a new file such as
-`.github/docs-impact/my-change.md` (heading `# Docs impact`, a blank line, then
-the reason). Add a release note as [`changelog.d/`](changelog.d/README.md)
-describes. Maintainers take care of review levels, labels and internal records.
+A check on GitHub asks for one more thing when you change Go code outside the
+tests (even a comment), dependencies or packaging: update the user guide in
+[`website/index.md`](website/index.md), or explain why it needs no update in a
+new file such as `.github/docs-impact/my-change.md` (heading `# Docs impact`, a
+blank line, then the reason). If you change how updex behaves, also add a
+release note as [`changelog.d/`](changelog.d/README.md) describes. Maintainers take care of review levels, labels and internal records.
 
 [How we work at Frostyard](https://github.com/frostyard/core/blob/main/CONTRIBUTING.md)
 explains who decides, what review a change needs, and what to expect.
