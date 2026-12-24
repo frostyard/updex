@@ -271,28 +271,19 @@ Rules that a change must keep:
   association lookup and never decides what is downloaded, linked, removed or
   held. Every path that acts on a feature's transfers splits them with
   `splitFeatureTransfers`.
-- **Lock.** Every mutating SDK operation (`UpdateFeatures`, `EnableFeature`,
-  `DisableFeature`, `CatalogAdd`, `CatalogRemove`, `EnableDaemon`,
-  `DisableDaemon`, and any new one) calls `Client.lockMutation(dryRun)` and
-  `defer release()` before it changes anything, except in a dry run. One
-  exception to taking it at all: `UpdateFeatures` with `SuiteSwitchOnly` first
-  scans without the lock and returns unlocked when nothing needs switching
-  (ADR-0021). The lock never waits (`ErrBusy`); read-only operations never
-  take it. A method that calls another mutating method calls its unexported
-  lock-free form.
-- **Rollback holds.** While another feature's record exists, it holds every
-  feature that shares one of its transfers, and only the record's owner
-  advances those transfers. Give `collectRollbackHolds` the active transfers
-  only. An unreadable applicable record fails closed for that feature. A
-  record is deleted when an update of its owner has linked past every version
-  it rejects, or by `features rollback --clear`; a sharing feature never
-  removes it.
-- **Vacuum.** SDK code uses `sysext.VacuumWithReport` (dry run:
-  `PlanVacuumWithReport`), which also report the other-suite images, with
-  `Client.vacuumPaths()`,
-  never the wrappers `Vacuum`, `VacuumAt` or `PlanVacuumAfterInstallAt` (they
-  know neither the link nor the merged state). It fails without deleting when
-  that state is unreadable. Keep the empty-specifier `ProtectVersion=` guard in
+- **Operation lock.** Before you add or change a mutating operation, read
+  `lockMutation` (`updex/lock.go`), its callers and
+  [overview — Operation lock](docs/design/overview.md#operation-lock). A method
+  that calls another mutating method must call its unexported, lock-free form
+  (`CatalogAdd` → `enableFeature`, `CatalogRemove` → `disableFeature`).
+- **Rollback holds.** Before you change a path that links, or that reads or
+  writes a rollback record, read
+  [overview — Rollback](docs/design/overview.md#rollback-adr-0016) and
+  `updex/rollback.go`.
+- **Vacuum.** Read [overview — Retention](docs/design/overview.md#retention-vacuum)
+  before you change it. Never call the compatibility
+  wrappers (`Vacuum`, `VacuumAt`, `PlanVacuumAfterInstallAt`) from SDK code:
+  they know neither the link nor the merged state. Keep the empty-specifier `ProtectVersion=` guard in
   `planVacuum`, not in a caller.
 - **Other suites (#512).** A guard recognizes every suite its removal can
   match. Keeping other-suite images while a feature is merged on systemd older
@@ -334,8 +325,8 @@ read domain is the legacy `sysupdate.d/` plus every component. Detail:
   package-level flag state.
 - `LoadAllTransfers` drops non-sysext transfers; `LoadTransfers` and
   `LoadComponentTransfers` do not, so a caller that needs the filter applies it.
-- A `-C`/`--definitions` override is 1 flat directory: it bypasses discovery,
-  and `components`, `--component` and catalog operations refuse it.
+- How `-C`/`--definitions` combines with components:
+  [overview — Components](docs/design/overview.md#components-configcomponentgo).
 
 ### Catalog Support (`catalog/`, `updex/catalog.go`, `cmd/updex/catalog.go`)
 
@@ -345,10 +336,10 @@ built-in repos. Detail:
 and [sdk-api](docs/specs/sdk-api.md#cataloglist--catalogadd--catalogremove).
 The catalog is remote, untrusted input and these writes run as root:
 
-- The rendered `.transfer` keeps `%w`/`%a` unexpanded and always targets a
-  regular `0644` file under the client's captured staging path
-  (`RuntimePaths.CatalogTargetPath`, default `catalog.TargetPath`), never a
-  path the catalog supplies.
+- `%w`/`%a` specifiers stay **unexpanded** so the file survives Fedora release
+  upgrades (expansion happens at load time in `config`). Which fields are
+  rewritten and where the target points: `RenderTransferTo`
+  (`catalog/catalog.go`) and `CatalogAdd` (`updex/catalog.go`).
 - **Signature policy is local** (ADR-0014): only the owning repo's current
   `AllowUnsigned=yes` relaxes it, and a missing or unloadable catalog fails
   closed. Never add a fallback that retries unverified after a signature
