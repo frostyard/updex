@@ -56,7 +56,8 @@ frostyard/core, see [org-adrs.md](org-adrs.md).
   criteria are satisfied by committed relative symlinks to canonical content
   (`AGENTS.md`, `specs/`, `design/`) plus real trees for directory criteria;
   the alias table lives in the ADR and `scripts/check-docs.mjs` guards it;
-  amended by ADR-0023 in 1 point (the Copilot review workflow)
+  amended by ADR-0023 in 1 point (the Copilot review workflow) and by
+  ADR-0024 (`CONTRIBUTING.md` is a regular file, not an alias)
 - [ADR-0013](adr/0013-bounded-rollback-staged-images-and-feature-dropins.md) —
   extends ADR-0005: staged image rollback backups stream to same-directory
   temp files instead of memory, rollback errors join with the original
