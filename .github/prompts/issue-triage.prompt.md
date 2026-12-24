@@ -24,5 +24,6 @@ Use this prompt when triaging a new GitHub issue or bug report for updex.
 5. Run `make fmt && make test` (and `make lint` if touching exported APIs)
    before proposing the change.
 6. If the fix reveals a durable architectural fact or pitfall, fold it into
-   the right `docs/` page (or drop a note in `.memory/`) so future agents
-   avoid repeating the mistake.
+   the right `docs/` page so future agents avoid repeating the mistake. A test
+   that catches the mistake is its record; only a lesson no test can catch goes
+   to `.memory/corrections/`.

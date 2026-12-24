@@ -102,4 +102,4 @@ rather than reworked:
   `EnableFeature`/`DisableFeature` write)
 - Shapes: [design/overview.md — Catalogs](../design/overview.md#catalogs-catalog-updexcataloggo),
   [design/overview.md — Enable/disable feature](../design/overview.md#enabledisable-feature),
-  [CONTRIBUTING.md — Security](../../CONTRIBUTING.md#security)
+  [AGENTS.md — Security](../../AGENTS.md#security)

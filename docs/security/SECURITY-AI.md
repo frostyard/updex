@@ -73,7 +73,7 @@ from untrusted content must be inspected rather than executed blindly.
 ## Secure contribution requirements
 
 AI-assisted changes must follow the repository's
-[contribution guide](../../AGENTS.md), pass the required CI checks, and
+[agent instructions](../../AGENTS.md), pass the required CI checks, and
 be evaluated with the [pull request review rubric](../specs/pr-review-rubric.md).
 Security-sensitive changes must include focused tests for relevant failure and
 abuse cases. Generated dependencies, code, and configuration require the same
@@ -96,7 +96,7 @@ the maintainers privately.
 
 Do not disclose suspected vulnerabilities in public issues, pull requests, or
 AI transcripts. Follow the private reporting guidance in the
-[contribution guide](../../AGENTS.md).
+[agent instructions](../../AGENTS.md).
 
 Exceptions to this policy require documented, time-bounded maintainer approval.
 They must not permit disclosure of secrets or bypass private vulnerability

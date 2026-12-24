@@ -1,8 +1,8 @@
 # Session summary
 
 Ephemeral session state — agents replace the block below at session end
-(session state lives in `.claude/`). Durable learnings go to
-[.memory/](../.memory/README.md), never here; ongoing work is tracked in
+(session state lives in `.claude/`). Durable learnings never go here (one that
+no test can catch goes to [.memory/](../.memory/README.md)); ongoing work is tracked in
 GitHub issues (`gh --repo frostyard/updex`). Never include credentials,
 tokens, private user data, or raw command output; link issues, PRs, and
 commits instead of copying logs.

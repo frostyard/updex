@@ -70,6 +70,6 @@ injection instead (`sysext.SysextRunner`, `systemd.SystemctlRunner`,
   [`catalog/repo.go`](../../catalog/repo.go) (`ConfigRoots`),
   [`catalog/cache.go`](../../catalog/cache.go) (`CacheDir`)
 - Shapes: [design/overview.md — Components](../design/overview.md#components-configcomponentgo),
-  [CONTRIBUTING.md — Testing](../../CONTRIBUTING.md#testing),
+  [AGENTS.md — Testing](../../AGENTS.md#testing),
   [specs/sdk-api.md — Supporting Packages](../specs/sdk-api.md#supporting-packages)
 - Builds on: [core ADR-0004 — Product-namespaced filesystem paths, split by lifetime tier](https://github.com/frostyard/core/blob/main/docs/adr/0004-product-namespaced-filesystem-tiers.md)
