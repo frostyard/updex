@@ -84,6 +84,10 @@ config/component.go             systemd-sysupdate component discovery
                                 EtcComponentDir) — see "Components" below
 download/                       HTTP download with SHA256 + decompression
 manifest/                       SHA256SUMS manifest fetch/parse + GPG verify
+imagecompat/                    Minimum image version (ADR-0016): reads
+                                extension-release.* from a staged image without
+                                mounting it, the next-boot and running image
+                                version; no CLI imports, the image is untrusted
 version/                        Pattern matching (@v placeholder) + version compare
 sysext/                         systemd-sysext runner, extension symlinks,
                                 installed/active version discovery, vacuum planning
@@ -113,6 +117,10 @@ internal/fault/                 error classes (network, http_status, signature,
                                 error, read by the last-run record (module-internal,
                                 ADR-0020)
 internal/testutil/              HTTP test server helpers (module-internal)
+
+tests/e2e/                      Black-box tests of the built binary
+docs/                           adr/ design/ specs/ plans/ (+ metrics/ real tree)
+scripts/                        Release hooks and gate scripts (check-docs.mjs, ...)
 ```
 
 ### Package dependency flow
@@ -139,7 +147,7 @@ CLI (cmd/daemon.go) ─┘                version, sysext, systemd, imagecompat
   `RunUnitPath` and `PackagedUnitPath` empty so a test never sees the host's
   runtime or packaged units
 - `UpdateFeatures` and `CheckFeatures` cache fetched manifests by `Transfer.Source.Path` only. Future changes that mix verification policy or auth by transfer for the same source URL need to revisit that cache key.
-- The feature SDK methods (`Features`, `UpdateFeatures`, `CheckFeatures`, `RollbackFeature`, enable/disable with `Now`) use `config.GetTransfersForFeature` only to find the transfers *associated* with a feature (it is in `Features` or in `RequisiteFeatures`), and then split them with `splitFeatureTransfers` (`updex/activation.go`) by the sysupdate.d(5) activation rule, `config.CheckTransferActivation` ([ADR-0017](../adr/0017-apply-the-feature-activation-rule-in-every-feature-path.md)): a transfer is *active* when `Features` is empty or one listed feature is enabled (OR) and every `RequisiteFeatures` entry is enabled (AND). The enabled set is the loaded domain's (`config.EnabledFeatureSet`) with the feature being processed forced to the state the command gives it: enabled for update, check, enable, rollback and the status read; disabled for disable. Only active transfers are downloaded, linked, vacuumed, rolled back and counted for rollback holds; the others are reported as `InactiveTransfer` (`inactive` in the JSON of update, check and enable). `DisableFeature{Now}` is the mirror: with the feature forced disabled, the transfers that stay active (another enabled feature in their `Features`) are *kept* (`KeptTransfer`) and only the others are removed; with nothing left to remove it runs no unmerge, no refresh and no refresh-gate preflight.
+- The feature SDK methods (`Features`, `UpdateFeatures`, `CheckFeatures`, `RollbackFeature`, enable/disable with `Now`) use `config.GetTransfersForFeature` only to find the transfers *associated* with a feature (it is in `Features` or in `RequisiteFeatures`), and then split them with `splitFeatureTransfers` (`updex/activation.go`) by the sysupdate.d(5) activation rule, `config.CheckTransferActivation` ([ADR-0017](../adr/0017-apply-the-feature-activation-rule-in-every-feature-path.md), #455): a transfer is *active* when `Features` is empty or one listed feature is enabled (OR) and every `RequisiteFeatures` entry is enabled (AND). The enabled set is the loaded domain's (`config.EnabledFeatureSet`) with the feature being processed forced to the state the command gives it: enabled for update, check, enable, rollback and the status read; disabled for disable. Only active transfers are downloaded, linked, vacuumed, rolled back and counted for rollback holds; the others are reported as `InactiveTransfer` (`inactive` in the JSON of update, check and enable). `DisableFeature{Now}` is the mirror: with the feature forced disabled, the transfers that stay active (another enabled feature in their `Features`) are *kept* (`KeptTransfer`) and only the others are removed; with nothing left to remove it runs no unmerge, no refresh and no refresh-gate preflight.
 - Error messages: lowercase, no trailing punctuation, wrapped with `fmt.Errorf("context: %w", err)`
 
 ### Testing patterns
@@ -170,7 +178,7 @@ CLI (cmd/daemon.go) ─┘                version, sysext, systemd, imagecompat
 ### Dry-run behavior
 
 - `UpdateFeaturesOptions.DryRun` is threaded through `UpdateFeatures` into `installTransfers`; `stageTransfer` is the choke point before downloads and legacy staging-symlink cleanup, and a dry run never reaches the link step, refresh, or vacuum deletion. A dry run takes no operation lock (see "Operation lock")
-- Update dry-runs still perform read-only work: load configs, fetch manifests, resolve versions, inspect installed files, and, unless `NoVacuum` is set, call `sysext.PlanVacuumWith` (with the would-install version as the active version, the client's hierarchies for the merged version, and no `LinkDir`, because the link moves to the new version) to populate `UpdateResult.RemovedVersions`
+- Update dry-runs still perform read-only work: load configs, fetch manifests, resolve versions, inspect installed files, and plan the vacuum (when it does is in `updateFeatures`, `updex/features.go`) with `sysext.PlanVacuumWithReport` (with the would-install version as the active version, the client's hierarchies for the merged version, and no `LinkDir`, because the link moves to the new version) to populate `UpdateResult.RemovedVersions`
 - In update dry-run results, `Downloaded=true` means "would download", `Installed=false` means no install occurred, and `DryRun=true` disambiguates the status for JSON consumers
 - In non-dry-run update results, `Downloaded=true` means a new file was fetched and installed. `Installed=true` is also set for already-current components, so use `Downloaded` to distinguish "changed" from "already up to date". `Linked=true` (`linked,omitempty`) says that this run moved the systemd-sysext link to `Version`, on the download path and on the relink path, and is false in a dry run. A component that was already staged but whose systemd-sysext link had to be repointed keeps `Downloaded=false`, `Linked=true`, and `NextActionMessage` `Reboot required to activate changes`; the text table shows `linked` in its `STATUS` column instead of `up to date`, and the progress reporter prints `Linked staged version <version> for <component>`.
 - Enable/disable dry-runs are lighter previews: enabling with `--now` lists associated transfer components without manifest/version resolution, while disabling with `--now` performs active-version checks but records component-level "would remove" entries rather than enumerating every file
@@ -185,6 +193,53 @@ All core packages (`config`, `version`, `download`, `manifest`, `sysext`, `syste
 - `.transfer` `MatchPattern` fields may contain multiple space-separated alternatives; the first is preserved in `MatchPattern`, while all alternatives are available via `Patterns()`
 - `%` specifiers are expanded at parse time for `Source.MatchPattern`, `Target.MatchPattern`, and `Transfer.ProtectVersion` with a cached context per `LoadTransfers` call. `Source.Path`, `Target.Path`, and `CurrentSymlink` are not currently specifier-expanded.
 - `version.Compare` uses `hashicorp/go-version` for normal semver-like versions, but routes Debian/dpkg-looking versions containing `:`, `~`, or `+` through a dpkg-compatible comparator so epochs and tildes sort correctly. `+` is routed because semver ignores everything after it as build metadata, which collapses dpkg-derived versions like `1+7.2-debian13-<timestamp>` (epoch encoded as `+` in filename-safe sysext image names) to equal precedence
+
+### Adding a new operation
+
+1. **Implement in the SDK** (`updex/<operation>.go`): a method on `Client`
+   (e.g. `func (c *Client) MyOperation(ctx context.Context, opts MyOptions) (MyResult, error)`)
+   taking `context.Context` first and a dedicated options struct second,
+   returning a dedicated result struct plus an error; all business logic
+   here; Go doc comments on exported identifiers.
+2. **Create the CLI wrapper** (`cmd/updex/<operation>.go`): a thin Cobra
+   command that parses flags into the options struct, constructs the client
+   with `newClient()`, calls the SDK method, formats JSON with
+   `clix.OutputJSON()` and text with the existing command's output
+   conventions, and handles errors and exit codes.
+3. **Register** the command with the root command in `cmd/updex/root.go`.
+4. Update the documentation (see [AGENTS.md — Documentation](../../AGENTS.md#documentation)).
+
+```go
+func runFeaturesList(cmd *cobra.Command, args []string) error {
+    client := newClient()
+    features, err := client.Features(cmd.Context(), updex.FeaturesOptions{
+        Component: featureComponent,
+    })
+    if err != nil {
+        return err
+    }
+
+    if clix.JSONOutput {
+        _, err = clix.OutputJSON(features)
+        return err
+    }
+
+    for _, feature := range features {
+        fmt.Println(feature.Name)
+    }
+    return nil
+}
+```
+
+Other common tasks follow the same shape: a **new option** is a field on the
+relevant options struct in `updex/options.go` plus a flag in the CLI command
+file; a **new global flag** is a `ClientConfig` field in `updex/updex.go` (or
+an operation option), a CLI variable in `cmd/updex/root.go` registered in
+`registerAppFlags()` and passed through `cmd/updex/client.go`; a **new
+compression format** is a decompressor in `download/decompress.go` plus
+detection in `download/download.go`; **transfer config parsing** changes go
+in the `config/` structs and parse functions. Always finish with
+`make fmt && make build`.
 
 ## Configuration
 
@@ -241,7 +296,9 @@ Key `config` functions:
   `/etc` override directory to write to for a given component.
 
 `updex.Client.loadDomain(component string)` in `updex/domain.go` is the
-single place every SDK method resolves its read domain from (decision
+single place the feature operations resolve their read domain from (the
+catalog, component-listing and host-wide activation reads call the `config`
+loaders directly) (decision
 recorded in [ADR-0001](../adr/0001-read-domain-resolution-via-loaddomain.md)),
 in this order:
 `ClientConfig.Definitions` set → that one directory verbatim (`component`
@@ -610,7 +667,8 @@ in two steps:
    through the client's runner one by one. When a link fails, it restores the
    links this call already moved with the same atomic temp-symlink-plus-rename
    that `sysext.LinkToSysextAt` uses (an absent link is removed again; a
-   backed-up regular file is renamed back over the link), reports the failure
+   backed-up regular file is renamed back over the link; tests reach the
+   backup and the rename through the `backupLink` and `restoreRename` seams), reports the failure
    joined with every restore failure (`errors.Join`), and keeps any backup a
    failed restore could not put back. Backups are removed once the feature
    linked.
@@ -823,7 +881,10 @@ sandbox blocks shows as the component's `Error` (fail closed).
 
 ### Retention (vacuum)
 
-ADR-0016. After a feature's links succeeded, `sysext.VacuumWith` keeps, for
+ADR-0016. SDK code builds `sysext.VacuumPaths` with `Client.vacuumPaths()`,
+from the client's captured `sysextLinkDir` and `sysextHierarchies`, and never
+calls the compatibility wrappers. After a feature's links succeeded, `sysext.VacuumWithReport` (which also
+reports the other-suite images) keeps, for
 each transfer: the version that the sysext link `<SysextLinkDir>/<link name>`
 names (`LinkedVersionAt`); the version merged now, read from the hierarchy
 metadata (`mergedVersionInHierarchy`, ADR-0015, over the client's
@@ -956,7 +1017,8 @@ transfers to roll back`:
   feature whole in every processing order and after any download or link
   failure in G; a sharing feature never links an image G staged in a failed
   run. The hold lasts while the record exists, also when G is disabled or
-  masked, and updex never clears the record by itself. If two features that
+  masked. When a record is deleted is in `deleteFinishedRollbackRecords` and
+  `clearRollback` (`updex/rollback.go`). If two features that
   share a transfer both have a record, each holds the other until one record is
   cleared.
   For G's own record, a record still holds when any component it rejects has no
@@ -1007,14 +1069,11 @@ transfers to roll back`:
 
 ### Operation lock
 
-Every mutating SDK operation (`UpdateFeatures`, `EnableFeature`,
-`DisableFeature`, `CatalogAdd`, `CatalogRemove`, `EnableDaemon`,
-`DisableDaemon`) holds an exclusive, non-blocking `flock` on
-`RuntimePaths.LockPath` (default `/run/updex/lock`, `updex.DefaultLockPath`)
-from its start until it returns (`acquireLock` in `updex/lock.go`, through
-`Client.lockMutation`). Dry runs and read-only operations (`Features`,
-`CheckFeatures`, `CatalogList`, `DaemonStatus`, `Components`) do not take it.
-When the lock is taken, the operation changes nothing and returns an error
+Which operations take the operation lock, and when, is in the callers of
+`Client.lockMutation` (`updex/lock.go`). It is an exclusive, non-blocking
+`flock` on `RuntimePaths.LockPath` (default `/run/updex/lock`,
+`updex.DefaultLockPath`), taken by `acquireLock`. When the lock is taken, the
+operation returns an error
 wrapping `updex.ErrBusy` (`another updex operation is running`); updex never
 waits. `acquireLock` creates the parent directory (0755) and the file (0600),
 both set explicitly so they do not depend on the process umask
@@ -1030,6 +1089,27 @@ packaged timer runs exactly `updex features update --no-refresh`, so it cannot
 take a flag); in an interactive shell it is an error and the exit status is
 non-zero. The lock covers `systemd-sysext refresh` as well. The sandboxed
 service (`ProtectSystem=full`) can write `/run`.
+
+### Unreachable sources and the last-run record: where the code is
+
+The rules are in [ADR-0018](../adr/0018-skip-an-update-run-when-every-source-is-unreachable.md),
+[sdk-api.md](../specs/sdk-api.md#unreachable-sources-and-errsourcesunreachable)
+and [the record spec](../specs/last-run-record.md). `isUnreachable` is in
+`updex/unreachable.go`, next to the per-run `sourceTracker` and its transport
+(`sourceTrackerTransport`). The CLI's two skips ask `runningUnderSystemd()`
+(non-empty `INVOCATION_ID`), and `skipUnreachable`
+(`cmd/updex/features_run.go`) also checks `!featureUpdateSuiteSwitch`. In
+`updateFeatures` the record is written by a `defer` registered after `defer
+release()`, so the lock holder writes before it releases; `UpdateFeatures`
+writes only for a run without the lock, and `lastRun.written` keeps it to one
+write. A failed transfer's version is `transferInstall.attempted`;
+`installOutcome` and `UpdateResult.Version` do not change. `previousLastOK`
+carries `last_ok`. The collateral `not linked` error is `errNotLinked`.
+
+Elsewhere: the refresh gate lists the host's other activations with
+`pendingActivationLinks` plus `activationLinks`; a record of another feature
+holds through `holdFeatureOwnedBy`, and `rollbackHoldReason` looks up a
+component outside the feature in `installFeatureOptions.Domain`.
 
 ### Directory modes
 
@@ -1466,7 +1546,13 @@ Global flags:
 | `github.com/ulikunitz/xz` | XZ decompression |
 | `github.com/klauspost/compress` | ZSTD decompression |
 | `github.com/ProtonMail/go-crypto` | GPG signature verification (openpgp) |
+| `golang.org/x/term` | Terminal check: the progress bar only on a terminal stderr |
 | `github.com/erofs/go-erofs` | EROFS reader for `imagecompat/` (Apache-2.0, pure Go, standard library only) |
+
+Runtime, not a Go dependency: `erofs-utils` >= 1.8.5 (`dump.erofs`) reads a
+compressed EROFS image (`imagecompat/`). The packages declare it; a standalone
+binary needs it on the host (see the
+[packaging guide](packaging-and-maintainers.md)).
 
 ## CI and Releases
 
@@ -1474,30 +1560,54 @@ Global flags:
 `make verify` (core ADR-0044: `ci` calls `verify` and adds what CI alone
 runs), so the shared `verify-static` checks (module tidiness, vet, formatting,
 golangci-lint at the exact pin) and the non-E2E tests run first, and the
-non-E2E tests then run again with coverage below. It mirrors the
-host-independent pull-request checks in fail-fast order: those static checks,
+non-E2E tests then run again with coverage below. `verify` runs them under
+umask 0077 (with `-count=1`, because the Go test cache does not key on the
+umask) and the coverage run uses the caller's umask (0022 in GitHub CI), so CI
+exercises both (updex#524). `make lint-version-check` fails unless the
+installed `golangci-lint` matches the `mise.toml` pin and was built with a Go
+minor no older than `go.mod`'s `go` line (MAJOR.MINOR only; a `go.mod` without
+a readable `go` line fails too); the CI Lint job installs the same
+`mise.lock`-verified release through `jdx/mise-action`, so `mise.toml` is the
+single place to bump it. It mirrors the host-independent build, test and docs checks of a pull request
+(not `govulncheck`, `Release config` or the site preview) in fail-fast order:
+those static checks,
 the docs-integrity checker's fixture self-test
 (`make test-docs-check`) and the docs-integrity gate itself
-(`node scripts/check-docs.mjs`, the same two steps as the `docs-gate` job, so
+(`node scripts/check-docs.mjs`) and the public-guide check
+(`make product-guide-check`), the same three checks as the `docs-gate` job (so
 `make ci` needs Node.js), the corrections gate (`make corrections-check`, the
 form of every record in `.memory/corrections/`, then `make corrections-base`,
 the append-only comparison with `BASE`; `BASE` is empty on a push or
 merge-group run, so the comparison is skipped there, and a `BASE` that does not
-resolve to a commit fails; core ADR-0081), all non-E2E package tests (with `-coverprofile`),
+resolve to a commit fails; a `BASE` that resolves but holds no
+`scripts/check-corrections.mjs` skips the comparison with a notice; core
+ADR-0081), the changelog checker in advisory mode and its strict fixtures
+(`make changelog-advisory`, `make test-changelog`; neither fails the gate), all
+non-E2E package tests (with `-coverprofile`),
 the `max(80.0, baseline - 0.5)` total statement-coverage gate
 (`make test-coverage-check` (`scripts/test-coverage-check.sh`) then
 `make coverage-check` (`scripts/check-coverage.sh`), with the committed
 `.coverage-baseline`), the black-box `tests/e2e/` suite as a separate
-non-coverage step, the same unit tests under the race detector, then Linux
+non-coverage step, the systemd unit checker self-test and verification
+(`make test-units-check`, `make units-check`), the same unit tests under the
+race detector with `-short`, then Linux
 amd64 and arm64 builds. `scripts/check-corrections.mjs` is a byte-identical
 copy of frostyard/core's script: change it in core, then copy it, never here.
-The unit and race stages do not filter by test name,
-so every hermetic package test runs; the E2E suite also retains its dedicated
+The unit and race stages do not filter by test name, but the race stage's
+`-short` skips some subprocess tests (the man-page and units hook checks among
+them), which the unit stage runs; the E2E suite also retains its dedicated
 workflow job. `make verify` is the non-mutating subset for read-only
 reviewers, including cross-review agents: `verify-static` plus the
 non-E2E tests, with nothing that formats or rewrites the checkout. The
 `Verify` CI job runs `make ci` itself (core ADR-0071 baseline row B12) rather
 than repeating the static steps.
+
+The real compressed-image test runs `mkfs.erofs -zlz4hc` and `dump.erofs` and
+fails, with the install command, without erofs-utils >= 1.8.5 (core ADR-0043).
+CI installs erofs-utils before tests in the `unit-test`, `race-test` and
+`verify` jobs of `ci.yml` and the `compliance` job of
+`nightly-compliance.yml`; that step fails when the installed package is older
+than 1.8.5 (`dpkg --compare-versions`).
 
 The credentialed `Release config` job in `.github/workflows/ci.yml` closes
 the remaining pre-merge release-surface gap: on pull requests, pushes to
@@ -1508,6 +1618,48 @@ permission, and checkout credentials disabled. Trusted runs fail if
 and Dependabot pull requests cannot receive that secret, so their job explicitly records that
 the configuration was not validated; the trusted merge-queue run supplies the
 enforced pre-merge result.
+`updex/release_config_workflow_contract_test.go` pins the event coverage, least
+privileges, secret handling, and release/snapshot action parity.
+
+`updex/workflow_pins_contract_test.go` pins the core ADR-0021 shape of every
+workflow under `.github/workflows/`: each external `uses:` is a full
+40-character commit SHA with a `# <version>` comment, the same SHA carries the
+same label in every file, each workflow declares top-level `permissions:`, and
+each `actions/checkout` step sets `persist-credentials: false` (no job pushes;
+release and snapshot publish through the API).
+
+`.github/workflows/risk-paths.yml` runs the `label` job first, then calls
+core's `frostyard/core/.github/workflows/pr-triage.yml` as job `pr-triage`,
+pinned to a core commit SHA, on `pull_request_target` (opened, synchronize,
+reopened, edited, labeled), without `merge_group`, and as no required check. It
+declares `permissions: {}`, with the job at `contents: read` +
+`pull-requests: write`. It reads `.github/risk-paths.json` at the base SHA and
+checks out nothing. It adds 1 level label, `level:L1` to `level:L4` (L1 read
+every line, L2 read the diff, L3 skim, L4 title and CI), and `risk:high` for L1
+and L2; the organization floors can raise the computed level, and an existing
+stricter level label stays (the workflow never lowers 1). A missing
+`risk:high` label fails the job; the 4 level labels only give a warning when
+absent. It never removes `risk:high`, and it removes `ready-for-human` when the
+head moves after the label
+([core ADR-0077](https://github.com/frostyard/core/blob/main/docs/adr/0077-bind-ready-for-human-to-the-head-commit.md)).
+The labeler is in the same workflow because `actions/labeler` reads the labels
+and then sets the whole list, so a label added between the read and the write
+is lost (updex#483). The `pr-triage` job runs after the `label` job
+(`needs: label`, `if: ${{ !cancelled() }}`), the `label` job skips an edit and a
+label change, and the concurrency group `risk-paths-<PR number>` (no cancel in
+progress) runs at most 1 run per pull request at a time, so no label job
+overlaps a pr-triage job. Do not add another workflow that sets pull-request
+labels. The rule is in
+[core ADR-0068](https://github.com/frostyard/core/blob/main/docs/adr/0068-label-pull-requests-that-touch-high-risk-paths.md),
+[ADR-0078](https://github.com/frostyard/core/blob/main/docs/adr/0078-sort-pull-requests-by-levels-l1-to-l4.md)
+and [the risk-paths spec](https://github.com/frostyard/core/blob/main/docs/specs/risk-paths.md).
+`updex/risk_paths_contract_test.go` pins the caller shape, the version 2 list
+schema with a level on each glob, the boundary-plus-category `why`, rule C with
+levels, strict JSON without duplicate keys, the glob syntax of the spec, and a
+full match of each glob against at least 1 repository file, and
+`TestRiskPathsListCoversHighRiskFiles` requires that the list covers each named
+high-risk file. Core's validator is the authority. A rename or move of a listed
+file must update the list in the same PR.
 
 `.github/workflows/pr-title.yml` (`amannn/action-semantic-pull-request`,
 SHA-pinned, `pull_request` `opened|edited|synchronize|reopened` plus
@@ -1524,18 +1676,66 @@ the job succeeds with that step skipped. The guard is on the step, never on
 the job — a required job excluded from the event never reports and stalls the
 queue ([frostyard/core ADR-0042](https://github.com/frostyard/core/blob/main/docs/adr/0042-adopt-a-merge-queue-on-the-default-branch.md)).
 
-`.github/workflows/release.yml` publishes tagged GoReleaser Pro releases and
-packages, attests build provenance for `dist/checksums.txt` and every
-distributable asset (`actions/attest-build-provenance`, SHA-pinned; workflow
-permissions `id-token: write` and `attestations: write`; users verify with
+`.github/workflows/release.yml` runs only for tag pushes. It publishes tagged
+GoReleaser Pro releases and packages and attests build provenance for
+`dist/checksums.txt` and every distributable asset
+(`actions/attest-build-provenance`, SHA-pinned; workflow permissions
+`id-token: write` and `attestations: write`; users verify with
 `gh attestation verify <artifact> --repo frostyard/updex`, see
-[the CLI reference, "Install"](../specs/cli-reference.md#install)), then dispatches `event-type: build` to `frostyard/snosi` so the
-component release promptly fans out into an image rebuild
-([frostyard/core ADR-0013](https://github.com/frostyard/core/blob/main/docs/adr/0013-release-fanout-via-repository-dispatch.md)).
-The tag-only trigger is the dispatch guard; the step must not check for a
-default-branch ref because tag runs use `refs/tags/<tag>`.
-`updex/release_workflow_contract_test.go` parses the workflow and pins that
-trigger-to-dispatch contract.
+[the CLI reference, "Install"](../specs/cli-reference.md#install)). It then
+requests APT publication: a `repository_dispatch` of type `publish-deb` to
+`frostyard/apt-publisher` with the repository and tag, authenticated by
+`APT_PUBLISH_TOKEN`. apt-publisher publishes the `.deb` files and then
+dispatches `build` to `frostyard/snosi` once they are installable, so this
+workflow neither publishes packages nor dispatches to snosi itself
+([core ADR-0055](https://github.com/frostyard/core/blob/main/docs/adr/0055-publish-debian-packages-through-the-apt-publisher.md),
+[ADR-0056](https://github.com/frostyard/core/blob/main/docs/adr/0056-rebuild-images-after-apt-publication.md)).
+The request has no ref guard (a tag run's ref is `refs/tags/<tag>`, never
+`refs/heads/<default>`) and is not `continue-on-error`.
+`updex/release_workflow_contract_test.go` pins the tag-only trigger, the
+unguarded publication request (no repogen, no snosi dispatch) and the
+provenance attestation (`TestReleaseWorkflowAttestsBuildProvenance`).
+
+`updex/manpage_hook_contract_test.go` pins the release man-page hook: it runs
+`go run ./cmd/updex-cli man` exactly as GoReleaser's before-hook
+`scripts/manpages.sh` does and checks its output (the assertions are in the test), so a dependency bump that drops or
+renames the fang-injected hidden `man` subcommand fails the Unit Tests job on
+the pull request instead of GoReleaser at tag time (skipped under `-short`).
+The packaged modes of the completions and man page are in the
+[packaging guide](packaging-and-maintainers.md#shell-completions-and-man-page).
+
+`scripts/units.sh` is the third GoReleaser `before.hooks` generator. It writes
+`updex-update.{timer,service}` from `updex.DaemonUnits()` and
+`updex-suite-switch.service` from `updex.SuiteSwitchUnit()`, and
+`nfpms.contents` installs all 3 (mode 0644) under `/usr/lib/systemd/system`;
+the package ships no maintainer scripts and enables nothing (see
+[Auto-update daemon](#auto-update-daemon)). `updex/units_hook_contract_test.go`
+runs the hook (skipped under `-short`), compares the files byte for byte with
+the generator, pins their contract lines (also the bounded retry and that boot
+does not wait for the suite-switch unit), the `.goreleaser.yaml` hook order, the
+3 `nfpms.contents` destinations, the absence of maintainer scripts and the CI
+steps, and runs `scripts/check-deb-units.sh` against a fake `dpkg-deb`.
+`make units-check` fails on any output line containing `updex-`, because
+`systemd-analyze verify` exits 0 for an unknown directive, and a missing
+`systemd-analyze` fails rather than skips. After GoReleaser publishes,
+`snapshot.yml` runs `scripts/check-deb-units.sh` on the amd64 `.deb`, failing
+the nightly unless the 3 unit paths are listed as 0644 files.
+
+Releases are tagged `vMAJOR.MINOR.PATCH`. Maintainers run `make bump`, which
+first runs `make svu-version-check` (fails with `mise install` when svu is
+missing or is not the `mise.toml` pin), then `make bump-main-check`, which
+fails unless the branch is `main` and `HEAD` equals `origin/main` after
+`git fetch origin +refs/heads/main:refs/remotes/origin/main` (an explicit
+destination, so a remote without a fetch refspec cannot leave a stale tracking
+ref; core ADR-0012), then builds, tests, formats, lints, and tags the next
+version with `$(SVU) next` from a clean working tree and pushes the tag. `bump-main-check` runs a
+second time directly before the tag is derived, so a branch change during the
+long build cannot tag the wrong commit. Version and build time are embedded via
+ldflags; `--version` prints them.
+`updex/makefile_bump_svu_contract_test.go` pins the svu pin, its `mise.lock`
+checksums for linux-x64 and linux-arm64, the check's placement before
+`$(SVU) next` and its failure modes, and `bump-main-check`'s 2 call sites and
+behaviour.
 
 The stable release notes can be curated from `changelog.d/` fragments. The
 `stable` stream is declared in `.github/changelog.json`; the grammar and the
@@ -1554,7 +1754,8 @@ provenance and APT publication are unchanged.
 
 `.github/workflows/snapshot.yml` publishes a GoReleaser Pro nightly under the
 singleton `dev` tag after a successful `Tests` workflow that a push to `main`
-started.
+started. Checkout is pinned to the triggering `workflow_run.head_sha`, so
+publication always uses the exact commit whose tests succeeded.
 GoReleaser's `nightly.keep_single_release` deletes and recreates that release,
 so concurrent runs race while uploading the same artifact names and fail with
 GitHub HTTP 422 `already_exists`. The workflow-level concurrency block keeps
@@ -1566,3 +1767,8 @@ be skipped gets its own `snapshot-skipped-<run id>` group so it can neither
 cancel nor replace a publish.
 [frostyard/core ADR-0096](https://github.com/frostyard/core/blob/main/docs/adr/0096-keep-runs-that-fail-the-publishing-test-out-of-the-group.md)
 records this group expression.
+`updex/snapshot_workflow_contract_test.go` pins this: the group expression tied
+to the job's `if` with boolean `cancel-in-progress: true` and no job-level
+concurrency, the `workflow_run` trigger on `Tests` for `main`, and the job's
+`workflow_run.conclusion == 'success'` and `workflow_run.event == 'push'` guard
+([core ADR-0034](https://github.com/frostyard/core/blob/main/docs/adr/0034-cancel-stale-rolling-dev-releases.md)).

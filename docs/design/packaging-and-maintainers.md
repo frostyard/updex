@@ -103,7 +103,9 @@ erofs-utils **1.8.5** (`--cat` arrived in 1.8.5; `--offset` and `--ls` in
 
 - the packaged `updex` for deb, rpm and apk declares the dependency
   (`erofs-utils (>= 1.8.5)`, `erofs-utils >= 1.8.5`, `erofs-utils>=1.8.5`
-  respectively; see `.goreleaser.yaml`);
+  respectively; `nfpms.dependencies` and the per-format `overrides` in
+  `.goreleaser.yaml`, pinned by `updex/packaging_erofs_contract_test.go`
+  against `imagecompat.ErofsUtilsMinVersion`);
 - a standalone binary from the release tarball needs erofs-utils >= 1.8.5 on
   the host;
 - without it, an update of a compressed sysext fails closed: nothing is
