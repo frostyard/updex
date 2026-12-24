@@ -14,7 +14,10 @@ lets a repository give contributors a guide of their own.
 ## Decision
 
 [`CONTRIBUTING.md`](../../CONTRIBUTING.md) is a regular file written for
-contributors. It is no longer an alias. In ADR-0012, the `CONTRIBUTING.md` row,
+contributors. It is no longer an alias, and it is canonical content for
+contributors: for the contributing-guide criterion, ADR-0012's rule that
+canonical content never lives at the ACMM path no longer applies. In ADR-0012,
+the `CONTRIBUTING.md` row,
 the stub contingency for that criterion, and the statement that the old section
 anchors resolve through the alias no longer apply. The rest of ADR-0012 stands.
 
