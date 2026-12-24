@@ -205,8 +205,9 @@ zero `LockPath` resolves once, in `NewClient`, to `DefaultLockPath`. Dry runs
 it again.
 
 When another open file description holds the lock, the operation returns
-at once with an error that wraps `ErrBusy`
-(`errors.Is(err, updex.ErrBusy)`); updex never waits. `UpdateFeatures` and
+an error that wraps `ErrBusy` (`errors.Is(err, updex.ErrBusy)`); updex never
+waits for this lock. `UpdateFeatures` first records the failed run, which can
+wait up to 2 seconds for the separate lock of the last-run record. `UpdateFeatures` and
 `CatalogAdd`/`CatalogRemove`/the daemon methods return a nil result;
 `EnableFeature` and `DisableFeature` return a `FeatureActionResult` whose
 `Error` is set. The lock file is created with mode 0600 and its parent
@@ -645,7 +646,7 @@ Downloads and installs the newest available version for each enabled feature's *
 
 The manifest cache key is `Transfer.Source.Path` only, but verification is a property of the transfer, not of load order: `manifest.Manifest.Verified` records whether a cached entry passed GPG verification, and `getAvailableVersions` (shared with `CheckFeatures`) never lets a transfer that requires verification (per `Client.verifyPolicy`: `ClientConfig.Verify`, `Verify=true`, or a catalog-generated transfer whose repo lacks `AllowUnsigned=yes`) consume an unverified cached manifest — it refetches with verification and the verified manifest replaces the cache entry. A verified manifest may serve unverified transfers, never the reverse. Two transfers sharing a source with the same verification requirement still make one HTTP request. Changes that require different auth behavior per transfer must still change the cache key or bypass caching.
 
-Dry-run update results use the normal `UpdateResult` shape: `Downloaded=true` means the component would be downloaded, `Installed=false` means no install happened, and `RemovedVersions` comes from `sysext.PlanVacuumWith` (the would-install version is the active version; the merged version is protected; the link is not, because it moves); when the vacuum is planned is in `updateFeatures` (`updex/features.go`). The CLI still enforces root before calling this SDK method, but the SDK method itself is read-only in dry-run mode apart from remote manifest fetches.
+Dry-run update results use the normal `UpdateResult` shape: `Downloaded=true` means the component would be downloaded, `Installed=false` means no install happened, and `RemovedVersions` comes from `sysext.PlanVacuumWithReport` (the would-install version is the active version; the merged version is protected; the link is not, because it moves); when the vacuum is planned is in `updateFeatures` (`updex/features.go`). The CLI still enforces root before calling this SDK method, but the SDK method itself is read-only in dry-run mode apart from remote manifest fetches.
 
 Already-current components are detected by `sysext.GetInstalledVersions`: the selected newest version must be both present on disk and equal to the current version resolved from a legacy `CurrentSymlink` (or newest installed when no symlink exists). This detection deliberately reads the staging directory, not the `/var/lib/extensions` link, so a staged image is never downloaded again. After current detection but before any no-op return, update removes the legacy staging symlink if the transfer defines one. A newer installed-but-not-current version is still treated as needing installation so the `/var/lib/extensions` link can be updated. An already-current component restores a missing sysext link without re-downloading: if `<SysextLinkDir>/<component>.<ext>` is absent, dangling, not a symlink, or resolves to another image, the link step relinks it (through the runner) and still returns `Downloaded=false`, with `Linked=true`; a link that already resolves to the current image is not touched and reports `Linked=false`. A failure to list installed versions on that path is a component error (`failed to inspect installed versions: …`), not a fall-through into download.
 
