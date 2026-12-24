@@ -8,6 +8,11 @@ argument-validation boundary. CLI integration tests in `cmd/updex/`
 additionally override package search roots to exercise default component
 discovery and fake catalogs safely.
 
+The E2E suite covers help, version, shell completion, argument and exit-code
+handling across command variants, configuration errors, and text/JSON feature
+listing and update checks. CLI integration tests also exercise `GITHUB_TOKEN`
+request authentication using a fake catalog server.
+
 Run it with:
 
 ```bash
