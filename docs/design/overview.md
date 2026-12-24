@@ -178,7 +178,7 @@ CLI (cmd/daemon.go) ─┘                version, sysext, systemd, imagecompat
 ### Dry-run behavior
 
 - `UpdateFeaturesOptions.DryRun` is threaded through `UpdateFeatures` into `installTransfers`; `stageTransfer` is the choke point before downloads and legacy staging-symlink cleanup, and a dry run never reaches the link step, refresh, or vacuum deletion. A dry run takes no operation lock (see "Operation lock")
-- Update dry-runs still perform read-only work: load configs, fetch manifests, resolve versions, inspect installed files, and, unless `NoVacuum` is set, call `sysext.PlanVacuumWith` (with the would-install version as the active version, the client's hierarchies for the merged version, and no `LinkDir`, because the link moves to the new version) to populate `UpdateResult.RemovedVersions`
+- Update dry-runs still perform read-only work: load configs, fetch manifests, resolve versions, inspect installed files, and, unless `NoVacuum` is set, call `sysext.PlanVacuumWithReport` (with the would-install version as the active version, the client's hierarchies for the merged version, and no `LinkDir`, because the link moves to the new version) to populate `UpdateResult.RemovedVersions`
 - In update dry-run results, `Downloaded=true` means "would download", `Installed=false` means no install occurred, and `DryRun=true` disambiguates the status for JSON consumers
 - In non-dry-run update results, `Downloaded=true` means a new file was fetched and installed. `Installed=true` is also set for already-current components, so use `Downloaded` to distinguish "changed" from "already up to date". `Linked=true` (`linked,omitempty`) says that this run moved the systemd-sysext link to `Version`, on the download path and on the relink path, and is false in a dry run. A component that was already staged but whose systemd-sysext link had to be repointed keeps `Downloaded=false`, `Linked=true`, and `NextActionMessage` `Reboot required to activate changes`; the text table shows `linked` in its `STATUS` column instead of `up to date`, and the progress reporter prints `Linked staged version <version> for <component>`.
 - Enable/disable dry-runs are lighter previews: enabling with `--now` lists associated transfer components without manifest/version resolution, while disabling with `--now` performs active-version checks but records component-level "would remove" entries rather than enumerating every file
@@ -296,7 +296,9 @@ Key `config` functions:
   `/etc` override directory to write to for a given component.
 
 `updex.Client.loadDomain(component string)` in `updex/domain.go` is the
-single place every SDK method resolves its read domain from (decision
+single place the feature operations resolve their read domain from (the
+catalog, component-listing and host-wide activation reads call the `config`
+loaders directly) (decision
 recorded in [ADR-0001](../adr/0001-read-domain-resolution-via-loaddomain.md)),
 in this order:
 `ClientConfig.Definitions` set → that one directory verbatim (`component`
@@ -476,7 +478,8 @@ Design decisions (verified with the user, 2026-08):
   `Features=<name>` right after `[Transfer]`, requires `Source.Type=url-file`
   and the configured `<SiteURL>/<name>/` source, and requires basename-only
   source and target patterns. It rewrites the target to a regular `0644` file
-  under trusted `catalog.TargetPath` (default `/var/lib/extensions.d`), dropping catalog-provided `Path`,
+  under the client's captured staging path (`RuntimePaths.CatalogTargetPath`,
+  default `catalog.TargetPath`, `/var/lib/extensions.d`), dropping catalog-provided `Path`,
   `PathRelativeTo`, `Mode`, and `CurrentSymlink` values so remote metadata
   cannot redirect a root-owned write. The complete `[Source]` and `[Target]`
   bodies are reconstructed after validation so alternate valid INI syntax
@@ -881,7 +884,8 @@ sandbox blocks shows as the component's `Error` (fail closed).
 
 ADR-0016. SDK code builds `sysext.VacuumPaths` with `Client.vacuumPaths()`,
 from the client's captured `sysextLinkDir` and `sysextHierarchies`, and never
-calls the compatibility wrappers. After a feature's links succeeded, `sysext.VacuumWith` keeps, for
+calls the compatibility wrappers. After a feature's links succeeded, `sysext.VacuumWithReport` (which also
+reports the other-suite images) keeps, for
 each transfer: the version that the sysext link `<SysextLinkDir>/<link name>`
 names (`LinkedVersionAt`); the version merged now, read from the hierarchy
 metadata (`mergedVersionInHierarchy`, ADR-0015, over the client's
@@ -1014,7 +1018,9 @@ transfers to roll back`:
   feature whole in every processing order and after any download or link
   failure in G; a sharing feature never links an image G staged in a failed
   run. The hold lasts while the record exists, also when G is disabled or
-  masked, and updex never clears the record by itself. If two features that
+  masked, and a
+  sharing feature never removes it: only an update of G that links past every
+  rejected version, or `--clear`, does. If two features that
   share a transfer both have a record, each holds the other until one record is
   cleared.
   For G's own record, a record still holds when any component it rejects has no
@@ -1069,8 +1075,10 @@ Every mutating SDK operation (`UpdateFeatures`, `EnableFeature`,
 `DisableFeature`, `CatalogAdd`, `CatalogRemove`, `EnableDaemon`,
 `DisableDaemon`) holds an exclusive, non-blocking `flock` on
 `RuntimePaths.LockPath` (default `/run/updex/lock`, `updex.DefaultLockPath`)
-from its start until it returns (`acquireLock` in `updex/lock.go`, through
-`Client.lockMutation`). Dry runs and read-only operations (`Features`,
+until it returns (`acquireLock` in `updex/lock.go`, through
+`Client.lockMutation`). One exception: `UpdateFeatures` with `SuiteSwitchOnly`
+first scans without the lock and returns unlocked when nothing needs switching
+(ADR-0021). Dry runs and read-only operations (`Features`,
 `CheckFeatures`, `CatalogList`, `DaemonStatus`, `Components`) do not take it.
 When the lock is taken, the operation changes nothing and returns an error
 wrapping `updex.ErrBusy` (`another updex operation is running`); updex never
@@ -1567,29 +1575,34 @@ installed `golangci-lint` matches the `mise.toml` pin and was built with a Go
 minor no older than `go.mod`'s `go` line (MAJOR.MINOR only; a `go.mod` without
 a readable `go` line fails too); the CI Lint job installs the same
 `mise.lock`-verified release through `jdx/mise-action`, so `mise.toml` is the
-single place to bump it. It mirrors the
-host-independent pull-request checks in fail-fast order: those static checks,
+single place to bump it. It mirrors the host-independent build, test and docs checks of a pull request
+(not `govulncheck`, `Release config` or the site preview) in fail-fast order:
+those static checks,
 the docs-integrity checker's fixture self-test
 (`make test-docs-check`) and the docs-integrity gate itself
-(`node scripts/check-docs.mjs`, the same two steps as the `docs-gate` job, so
+(`node scripts/check-docs.mjs`) and the public-guide check
+(`make product-guide-check`), the same three checks as the `docs-gate` job (so
 `make ci` needs Node.js), the corrections gate (`make corrections-check`, the
 form of every record in `.memory/corrections/`, then `make corrections-base`,
 the append-only comparison with `BASE`; `BASE` is empty on a push or
 merge-group run, so the comparison is skipped there, and a `BASE` that does not
 resolve to a commit fails; a `BASE` that resolves but holds no
 `scripts/check-corrections.mjs` skips the comparison with a notice; core
-ADR-0081), all non-E2E package tests (with `-coverprofile`),
+ADR-0081), the changelog checker in advisory mode and its strict fixtures
+(`make changelog-advisory`, `make test-changelog`; neither fails the gate), all
+non-E2E package tests (with `-coverprofile`),
 the `max(80.0, baseline - 0.5)` total statement-coverage gate
 (`make test-coverage-check` (`scripts/test-coverage-check.sh`) then
 `make coverage-check` (`scripts/check-coverage.sh`), with the committed
 `.coverage-baseline`), the black-box `tests/e2e/` suite as a separate
 non-coverage step, the systemd unit checker self-test and verification
 (`make test-units-check`, `make units-check`), the same unit tests under the
-race detector, then Linux
+race detector with `-short`, then Linux
 amd64 and arm64 builds. `scripts/check-corrections.mjs` is a byte-identical
 copy of frostyard/core's script: change it in core, then copy it, never here.
-The unit and race stages do not filter by test name,
-so every hermetic package test runs; the E2E suite also retains its dedicated
+The unit and race stages do not filter by test name, but the race stage's
+`-short` skips some subprocess tests (the man-page and units hook checks among
+them), which the unit stage runs; the E2E suite also retains its dedicated
 workflow job. `make verify` is the non-mutating subset for read-only
 reviewers, including cross-review agents: `verify-static` plus the
 non-E2E tests, with nothing that formats or rewrites the checkout. The
@@ -1693,7 +1706,7 @@ provenance attestation (`TestReleaseWorkflowAttestsBuildProvenance`).
 `updex/manpage_hook_contract_test.go` pins the release man-page hook: it runs
 `go run ./cmd/updex-cli man` exactly as GoReleaser's before-hook
 `scripts/manpages.sh` does and asserts a `.TH UPDEX 1` roff page with a
-`.SH NAME` section of at least 1000 bytes, so a dependency bump that drops or
+`.SH NAME` section, at least 1000 bytes long as a whole, so a dependency bump that drops or
 renames the fang-injected hidden `man` subcommand fails the Unit Tests job on
 the pull request instead of GoReleaser at tag time (skipped under `-short`).
 The packaged modes of the completions and man page are in the
@@ -1723,7 +1736,7 @@ fails unless the branch is `main` and `HEAD` equals `origin/main` after
 `git fetch origin +refs/heads/main:refs/remotes/origin/main` (an explicit
 destination, so a remote without a fetch refspec cannot leave a stale tracking
 ref; core ADR-0012), then builds, tests, formats, lints, and tags the next
-version with `$(SVU) next` from a clean working tree. `bump-main-check` runs a
+version with `$(SVU) next` from a clean working tree and pushes the tag. `bump-main-check` runs a
 second time directly before the tag is derived, so a branch change during the
 long build cannot tag the wrong commit. Version and build time are embedded via
 ldflags; `--version` prints them.

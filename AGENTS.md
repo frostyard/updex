@@ -152,8 +152,8 @@ the `Makefile`; `updex/*_contract_test.go` pins most of it. Do not miss:
   `workflow_run.head_sha` (core ADR-0034, ADR-0096).
 - `release.yml` runs only for tag pushes and requests APT publication with a
   `publish-deb` `repository_dispatch` to `frostyard/apt-publisher`: no ref
-  guard, no `continue-on-error`, and no publishing or snosi dispatch of its own
-  (core ADR-0055, ADR-0056).
+  guard and no `continue-on-error`. It publishes no APT packages itself and
+  never dispatches to snosi (core ADR-0055, ADR-0056).
 - Every workflow pins each external `uses:` to a full commit SHA with a
   `# <version>` comment (one label per SHA), declares top-level `permissions:`,
   and sets `persist-credentials: false` on checkout (core ADR-0021).
@@ -273,15 +273,23 @@ Rules that a change must keep:
   `splitFeatureTransfers`.
 - **Lock.** Every mutating SDK operation (`UpdateFeatures`, `EnableFeature`,
   `DisableFeature`, `CatalogAdd`, `CatalogRemove`, `EnableDaemon`,
-  `DisableDaemon`, and any new one) calls `Client.lockMutation(dryRun)` first
-  and `defer release()`, except in a dry run. updex never waits (`ErrBusy`);
-  read-only operations never take it. A method that calls another mutating
-  method calls its unexported lock-free form.
-- **Rollback holds.** A record holds every feature that shares a transfer, and
-  only the feature that wrote it advances those transfers. Give
-  `collectRollbackHolds` the active transfers only. An unreadable record fails
-  closed; updex never clears a record by itself.
-- **Vacuum.** SDK code uses `sysext.VacuumWith` with `Client.vacuumPaths()`,
+  `DisableDaemon`, and any new one) calls `Client.lockMutation(dryRun)` and
+  `defer release()` before it changes anything, except in a dry run. One
+  exception to taking it at all: `UpdateFeatures` with `SuiteSwitchOnly` first
+  scans without the lock and returns unlocked when nothing needs switching
+  (ADR-0021). The lock never waits (`ErrBusy`); read-only operations never
+  take it. A method that calls another mutating method calls its unexported
+  lock-free form.
+- **Rollback holds.** While another feature's record exists, it holds every
+  feature that shares one of its transfers, and only the record's owner
+  advances those transfers. Give `collectRollbackHolds` the active transfers
+  only. An unreadable applicable record fails closed for that feature. A
+  record is deleted when an update of its owner has linked past every version
+  it rejects, or by `features rollback --clear`; a sharing feature never
+  removes it.
+- **Vacuum.** SDK code uses `sysext.VacuumWithReport` (dry run:
+  `PlanVacuumWithReport`), which also report the other-suite images, with
+  `Client.vacuumPaths()`,
   never the wrappers `Vacuum`, `VacuumAt` or `PlanVacuumAfterInstallAt` (they
   know neither the link nor the merged state). It fails without deleting when
   that state is unreadable. Keep the empty-specifier `ProtectVersion=` guard in
@@ -306,7 +314,8 @@ Rules that a change must keep:
 - **Exit-0 skips.** A busy lock and unreachable sources (ADR-0018) exit 0 only
   for `features update` under systemd, and never with `--suite-switch`
   (ADR-0022).
-- **Tests** inject a fake `ClientConfig.BootcRunner`, never the real `bootc`.
+- **Tests** of a `Client` inject a fake `ClientConfig.BootcRunner`, never the
+  real `bootc`.
 
 ### Using the SDK programmatically
 
@@ -318,13 +327,15 @@ See [sdk-api — Library (SDK) Usage](docs/specs/sdk-api.md#library-sdk-usage).
 read domain is the legacy `sysupdate.d/` plus every component. Detail:
 [overview — Components](docs/design/overview.md#components-configcomponentgo).
 
-- SDK methods resolve their read domain only through
-  `updex.Client.loadDomain(component)`. A new component-scoped operation adds a
-  field to its options struct, never package-level flag state.
+- Feature operations resolve their read domain through
+  `updex.Client.loadDomain(component)`, not by calling the `config` loaders
+  (catalog, component-listing and host-wide activation reads are separate). A
+  new component-scoped operation adds a field to its options struct, never
+  package-level flag state.
 - `LoadAllTransfers` drops non-sysext transfers; `LoadTransfers` and
   `LoadComponentTransfers` do not, so a caller that needs the filter applies it.
 - A `-C`/`--definitions` override is 1 flat directory: it bypasses discovery,
-  and component and catalog operations refuse it.
+  and `components`, `--component` and catalog operations refuse it.
 
 ### Catalog Support (`catalog/`, `updex/catalog.go`, `cmd/updex/catalog.go`)
 
@@ -335,7 +346,9 @@ and [sdk-api](docs/specs/sdk-api.md#cataloglist--catalogadd--catalogremove).
 The catalog is remote, untrusted input and these writes run as root:
 
 - The rendered `.transfer` keeps `%w`/`%a` unexpanded and always targets a
-  regular `0644` file under the trusted `catalog.TargetPath`.
+  regular `0644` file under the client's captured staging path
+  (`RuntimePaths.CatalogTargetPath`, default `catalog.TargetPath`), never a
+  path the catalog supplies.
 - **Signature policy is local** (ADR-0014): only the owning repo's current
   `AllowUnsigned=yes` relaxes it, and a missing or unloadable catalog fails
   closed. Never add a fallback that retries unverified after a signature
@@ -343,7 +356,8 @@ The catalog is remote, untrusted input and these writes run as root:
   the header for a 255-byte repo name.
 - **Ownership** (ADR-0003): never overwrite or remove a definition that is
   unmarked or marked by another repo. `CatalogRemove` checks that *before*
-  `DisableFeature{Now}` and deletes only updex's `00-updex.conf` drop-in.
+  it disables the feature, and from `<name>.feature.d` deletes only updex's
+  `00-updex.conf`.
 - Validate names with `catalog.ValidateSysextName` before they reach a path or
   URL. Definition snapshots and writes use `os.Lstat` and refuse anything that
   is not a regular file; every failure after the snapshots goes through the one
