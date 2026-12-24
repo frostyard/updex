@@ -165,7 +165,7 @@ CLI (cmd/daemon.go) ─┘                version, sysext, systemd, imagecompat
 
 - Text tables by default, JSON with `--json` flag — both `--json` and `--dry-run` are provided by the `github.com/frostyard/clix` package, not defined in this repo
 - `cmd/updex/client.go` wires `newReporter()`: in silent mode a `reporter.NoopReporter`, in JSON mode a `reporter.JSONReporter` that writes to `clix.Stderr` (or `os.Stderr`), and otherwise `clix.NewReporter()` (whose text reporter writes to stderr). In JSON mode stdout therefore carries only the command's result, as one JSON document, and the progress and warning events are JSON Lines on stderr; a command that fails before it has a result (a preflight such as `requireRoot`, or an SDK error some handlers return before `OutputJSON`) can leave stdout empty and exits non-zero. `newProgressBar` is installed only outside JSON and silent modes and only when `stderrIsTerminal()` (a package seam over `isTerminal(os.Stderr)`, which uses `golang.org/x/term` `IsTerminal`; a character device such as `/dev/null` is not a terminal) reports a terminal; under systemd or any redirect the bar's carriage-return redraws would reach the journal as raw text. Interactive bars and their completion newline write to stderr, preserving stdout for command results.
-- Operations requiring filesystem changes call `requireRoot()` before entering the SDK. This currently includes dry-run variants of `features enable`, `features disable`, `features update`, `daemon enable`, and `daemon disable`, so dry-run is mutation-free but not rootless from the CLI.
+- Operations requiring filesystem changes call `requireRoot()` before entering the SDK. This currently includes dry-run variants of `features enable`, `features disable`, `features update`, `catalog add`, `catalog remove`, `daemon enable`, and `daemon disable`, so for these dry-run is mutation-free but not rootless from the CLI. `features rollback` is the exception: it calls `requireRoot()` only without `--dry-run`.
 
 ### Dry-run behavior
 
@@ -1451,7 +1451,7 @@ Global flags:
   --verbose                             Enable debug output (from clix)
 ```
 
-`features rollback` is the exception: it requires root only without `--dry-run`. Other mutating commands enforce root before reading `--dry-run`, so examples that preview `features enable`, `features disable`, `features update`, `daemon enable`, or `daemon disable` may still need `sudo` when run through the CLI.
+`features rollback` is the exception: it requires root only without `--dry-run`. Other mutating commands enforce root before reading `--dry-run`, so examples that preview `features enable`, `features disable`, `features update`, `catalog add`, `catalog remove`, `daemon enable`, or `daemon disable` still need `sudo` when run through the CLI.
 
 ## Dependencies
 

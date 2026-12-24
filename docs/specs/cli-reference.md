@@ -666,7 +666,7 @@ disables `updex-suite-switch.service`.
 verified unless a transfer explicitly sets `Verify=no` (for catalog-added
 sysexts, only when the catalog also sets `AllowUnsigned=yes`; see
 [Unsigned catalogs](#unsigned-catalogs)). CLI dry runs of
-mutating feature commands still require root.
+mutating commands still require root, except `features rollback --dry-run`.
 
 ### JSON output
 
