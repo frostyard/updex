@@ -759,10 +759,12 @@ passes or not; a refusal adds the `needs image >= <value>` result.
   the next-boot version (`SourceRollback`), ahead of the staged deployment. A
   queued rollback without a version is an error: the next boot is known to be
   the rollback, its version is not.
-- *Next boot is a staged deployment without a version (`status.staged` is
-  not null, but its `image` or `image.version` is):* fail closed
-  (`imagecompat.ErrStagedWithoutVersion`, frostyard/updex#464). Only "no
-  staged deployment" falls back to the booted `os-release`. The booted
+- *Staged deployment is download-only (`status.staged.downloadOnly: true`):*
+  bootc will not finalize it at shutdown. Ignore it even if it has a version;
+  use the booted `os-release` unless a rollback is queued. When bootc reports
+  `downloadOnly: false` or omits the field, the stage can boot next as usual.
+- *Next boot is a staged deployment without a version:* fail closed
+  (`imagecompat.ErrStagedWithoutVersion`, frostyard/updex#464). The booted
   version can be newer than the staged one (a `bootc switch` to an older or
   another image), so a fallback could link a revision the next boot cannot
   run. bootc 1.16 fills `image.version` from the OCI **manifest annotation**
@@ -1212,16 +1214,15 @@ an error and every fallback output is bounded and validated, so one bad image
 cannot end the run for the other features.
 
 `NextBootImageVersion` does not mount either: it runs `bootc status --json`
-(bootc's `Host` schema: `status.rollback`, `status.staged` and
-`status.booted` are `BootEntry` objects or null, and `image.version` is a
-string or null) and takes, in order: `.status.rollback.image.version` when
+([bootc's `Host` schema](https://github.com/bootc-dev/bootc/blob/v1.16.8/docs/src/host-v1.schema.json))
+and takes, in order: `.status.rollback.image.version` when
 `status.rollbackQueued` is true; else `.status.staged.image.version` when
-`status.staged` is not null; else the booted `IMAGE_VERSION` from
-`os-release`. A queued rollback or a staged deployment without an image
-version is an error (`ErrStagedWithoutVersion` for the staged one), never a
-fallback. A missing bootc falls back; a bootc that fails does not (fail
-closed). `CheckMinImageVersion` compares digit strings as numbers
-without conversion.
+`status.staged` is not null and `status.staged.downloadOnly` is not true;
+else the booted `IMAGE_VERSION` from `os-release`. A queued rollback or a
+staged deployment due to boot next without an image version is an error
+(`ErrStagedWithoutVersion` for the staged one), never a fallback. A missing
+bootc falls back; a bootc or JSON parse failure does not (fail closed).
+`CheckMinImageVersion` compares digit strings as numbers without conversion.
 
 ### Feature check (end-to-end)
 

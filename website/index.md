@@ -42,6 +42,12 @@ one extension with `--component=<name>`.
 
 From v2.2.0, `features update` and `features check` take feature names. With no name, they act on every enabled feature. Each name must be an enabled feature: an unknown, disabled, or masked name stops the command before it changes anything. The refresh after an update still activates the pending links of other features, and a warning lists them first. To skip the refresh, add `--no-refresh`; the new versions then take effect at the next boot.
 
+If Updex reports `needs image >= …`, the extension stays downloaded but
+unlinked until a new enough base image is ready to boot. Downloading the
+base with `bootc upgrade --download-only` does not make it ready. Once the
+base is ready to boot, run `sudo updex features update` again or wait for
+the timer.
+
 ## Automatic updates
 
 A Frostyard image enables `updex-update.timer`. It runs

@@ -23,7 +23,8 @@ const (
 	// (.status.rollbackQueued).
 	SourceRollback Source = "rollback"
 	// SourceStaged means the version is the staged deployment's image
-	// version from "bootc status --json" (.status.staged.image.version).
+	// version from "bootc status --json" (.status.staged.image.version),
+	// used only when the deployment is not download-only.
 	SourceStaged Source = "staged"
 	// SourceBootedOSRelease means the version is IMAGE_VERSION from the
 	// booted image's os-release.
@@ -118,9 +119,9 @@ type Options struct {
 // bootcHost is the part of the "bootc status --json" output that is used.
 // The shape is bootc's Host type (crates/lib/src/spec.rs, schema
 // docs/src/host-v1.schema.json): status.rollbackQueued is a boolean,
-// status.rollback and status.staged are BootEntry objects or null, and a
-// BootEntry's image is an ImageStatus or null whose version is a string or
-// null.
+// status.rollback and status.staged are BootEntry objects or null. A
+// BootEntry's downloadOnly is a boolean (false if absent), and its image is
+// an ImageStatus or null whose version is a string or null.
 type bootcHost struct {
 	Status struct {
 		RollbackQueued bool        `json:"rollbackQueued"`
@@ -139,7 +140,8 @@ func entryVersion(e *bootcEntry) string {
 }
 
 type bootcEntry struct {
-	Image *struct {
+	DownloadOnly bool `json:"downloadOnly"`
+	Image        *struct {
 		Version *string `json:"version"`
 	} `json:"image"`
 }
@@ -150,21 +152,21 @@ type bootcEntry struct {
 // It runs "bootc status --json". When bootc reports that a rollback is queued
 // for the next boot (status.rollbackQueued), the next boot is the rollback
 // deployment, so its image version wins (SourceRollback). Otherwise, when
-// bootc reports a staged deployment with an image version, that version wins
-// (SourceStaged). Otherwise it falls back to IMAGE_VERSION in the first
-// readable os-release file of Options.OSReleasePaths
-// (SourceBootedOSRelease). The fallback is used only when bootc is not
-// installed or reports no staged deployment (status.staged is null or
-// absent): then the booted image is the one that boots next.
+// bootc reports a staged deployment that is not download-only, its image
+// version wins (SourceStaged). Otherwise it falls back to IMAGE_VERSION in
+// the first readable os-release file of Options.OSReleasePaths
+// (SourceBootedOSRelease). The booted image boots next when bootc is not
+// installed, there is no staged deployment, or the staged deployment is
+// download-only and will not finalize at shutdown.
 //
 // A queued rollback whose entry or version is missing is an error, not a
 // fallback: the next boot is known to be the rollback, but its version is
-// not, and failing closed is the only safe answer. A staged deployment whose
-// image or version is missing is the same error (ErrStagedWithoutVersion,
-// frostyard/updex#464): the next boot is known to be the staged image, and
-// the booted os-release can be newer than it (a bootc switch to an older or
-// another image), so a fallback could link a revision that the next boot
-// cannot run. bootc fills image.version from the OCI manifest annotation
+// not, and failing closed is the only safe answer. A staged deployment due
+// to boot next whose image or version is missing is also an error
+// (ErrStagedWithoutVersion, frostyard/updex#464): the booted os-release can
+// be newer than the staged image (a bootc switch to an older or another
+// image), so a fallback could link a revision that the next boot cannot run.
+// bootc fills image.version from the OCI manifest annotation
 // org.opencontainers.image.version, not from the config label of the same
 // name, so an OS image without that annotation always gives this error while
 // an update is staged; after the reboot that boots it, the staged entry is
@@ -177,11 +179,10 @@ type bootcEntry struct {
 //
 // A bootc that is installed but fails, prints output over MaxBootcOutput
 // bytes, or prints JSON that does not parse, gives an error, and there is no
-// fallback. This fails closed on purpose: when bootc exists, the staged
-// deployment can exist, and the booted os-release can then be older than the
-// image that boots next. A silent fallback could link a revision that breaks
-// the next boot. The caller keeps the old link and reports the error for the
-// features that need the check.
+// fallback. This fails closed on purpose: when bootc exists, the booted
+// os-release may not describe the next boot. A silent fallback could link a
+// revision that breaks the next boot. The caller keeps the old link and
+// reports the error for the features that need the check.
 func NextBootImageVersion(ctx context.Context, opts Options) (string, Source, error) {
 	runner := opts.Runner
 	if runner == nil {
@@ -209,8 +210,8 @@ func NextBootImageVersion(ctx context.Context, opts Options) (string, Source, er
 			}
 			return version, SourceRollback, nil
 		}
-		if host.Status.Staged != nil {
-			version := entryVersion(host.Status.Staged)
+		if staged := host.Status.Staged; staged != nil && !staged.DownloadOnly {
+			version := entryVersion(staged)
 			if version == "" {
 				return "", "", ErrStagedWithoutVersion
 			}

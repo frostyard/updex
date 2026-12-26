@@ -367,15 +367,17 @@ key). After the download and before the link, `features update` (and
 `features enable --now`) reads the key from the downloaded image, without
 mounting it, and compares it with the `IMAGE_VERSION` of the image that boots
 next: the rollback deployment when `bootc status --json` reports a queued
-rollback (`rollbackQueued`), else the staged deployment, else the booted
-`/etc/os-release`. Both values must be digits only (snosi uses
+rollback (`rollbackQueued`), else the staged deployment if it is ready to
+boot, else the booted `/etc/os-release`. A deployment staged with
+`bootc upgrade --download-only` does not count until bootc marks it ready to
+boot. Both values must be digits only (snosi uses
 14-digit timestamps) and are compared as numbers. When the host image is older
 than the minimum, or either value is missing or not a number, updex links
 **nothing** of that feature (its transfers link together), keeps the old links
 and the downloaded images, and reports `needs image >= <value>`. This is not an
 error: other features continue and the run exits 0. The image stays staged, so
 the next run checks it again and links it once the host image is new enough
-(after the host stages or boots a newer image). The update table shows
+(after a newer deployment is ready to boot or has booted). The update table shows
 `not linked: needs image >= <value>`, and the JSON result has `needs_image`
 (and `not_linked` on the feature's other transfers). `features check` shows
 the same for a staged image that is not linked: `needs image >= <value>` in the
@@ -418,10 +420,11 @@ missing file, several without a match, over 64 KiB, or a compressed image
 whose `dump.erofs` fallback is missing, too old or fails), an image the link
 step could not resolve, or a `bootc` that is installed but fails, is an error
 for the features concerned: nothing is linked for them. A queued rollback or a
-staged deployment whose version `bootc` does not report is an error too: bootc
-reads that version from the OCI manifest annotation
+staged deployment due to boot next whose version `bootc` does not report is
+an error too: bootc reads that version from the OCI manifest annotation
 `org.opencontainers.image.version` of the OS image, so an OS image without it
-blocks these features while an update is staged, until the reboot into it.
+blocks these features once the deployment is ready to boot, until the reboot
+into it.
 
 ### What the vacuum keeps
 
