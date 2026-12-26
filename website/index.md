@@ -73,9 +73,10 @@ most 3 times, and then stays failed until the next boot. Its log is
 remove the images of other suites, but keep the newest one of each other
 suite, the linked image, and a merged image. A switch back can then link the
 kept image without a download. On systemd older than 258, as on Debian
-trixie, the merge record has only the extension name. When Updex cannot tell
-which image is in use, it keeps every staged revision for that extension,
-including revisions of the running suite.
+trixie, the merge record lists names, not image paths. Updex keeps any staged
+image named in that list. When the list names the extension but not its
+image, Updex keeps every staged revision, including revisions of the running
+suite.
 
 On a system without the Frostyard image, the package ships the timer switched
 off. Turn it on with `sudo updex daemon enable`. Preview the change first with

@@ -1228,6 +1228,16 @@ func TestVacuumWithProtectsLinkedAndMergedVersions(t *testing.T) {
 			wantRemoved: []string{"2.0.0"},
 		},
 		{
+			name:     "versioned name in extensions protects the older merged image",
+			versions: []string{"1.0.0", "2.0.0", "3.0.0", "4.0.0"},
+			setup: func(t *testing.T, f *fixture) {
+				linkVersion(t, *f, "4.0.0")
+				writeMergedStateFile(t, f.paths.Hierarchies[0], "extensions", "myext_1.0.0\n")
+			},
+			wantKept:    []string{"4.0.0", "3.0.0", "1.0.0"},
+			wantRemoved: []string{"2.0.0"},
+		},
+		{
 			name:     "linked and merged differ: newest 2 and an older merged image make 3",
 			versions: []string{"1.0.0", "2.0.0", "3.0.0"},
 			setup: func(t *testing.T, f *fixture) {

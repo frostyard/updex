@@ -742,7 +742,11 @@ func readVacuumMergedState(t *config.Transfer, current, anySuite []*version.Patt
 				if t.Component != "" && name == t.Component {
 					named = true
 				}
-				state.names[name+targetExtension(t)] = true
+				imageName := name + targetExtension(t)
+				state.names[imageName] = true
+				if v, _, ok := version.ExtractVersionParsed(imageName, current); ok {
+					state.versions[v] = true
+				}
 			}
 		case !errors.Is(err, fs.ErrNotExist):
 			return vacuumMergedState{}, fmt.Errorf("read merged version: read merged state: %w", err)

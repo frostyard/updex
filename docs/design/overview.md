@@ -892,10 +892,12 @@ metadata (`readVacuumMergedState`, ADR-0015, over the client's
 `VacuumPaths.ProtectVersions` (Phase 4 passes the rejected rollback version
 here); the legacy `CurrentSymlink` target; and the newest `InstancesMax`
 (default 2) versions. Protected versions are kept in addition to the newest
-`InstancesMax` (one among the newest counts as one of them). If any hierarchy
-names the extension without identifying its image, real and planned vacuums
-keep every staged candidate for that transfer. A link moved after the merge,
-or a known image in a different hierarchy, cannot resolve that uncertainty.
+`InstancesMax` (one among the newest counts as one of them). An `extensions`
+entry that matches a versioned image name protects that version even if there
+is no `origin` file. If any hierarchy names the extension without identifying
+its image, real and planned vacuums keep every staged candidate for that
+transfer. A link moved after the merge, or a known image in a different
+hierarchy, cannot resolve that uncertainty.
 A dangling link protects nothing. The
 protected set is read before anything is deleted; a failure to read the link
 or the merged state fails the vacuum with every image still on disk, and
