@@ -455,12 +455,19 @@ func (c *Client) rollbackHoldReason(ctx context.Context, rec *rollbackRecord, tr
 // before it reaches this point when any other feature's record applies, and
 // only the feature that wrote a record advances its transfers, so a record is
 // deleted only by an update of the feature that owns it.
-func (c *Client) deleteFinishedRollbackRecords(feature string, transfers, domain []*config.Transfer, holds rollbackHolds) {
+//
+// Reading the links can take time, so ctx is asked after it: a stopped run
+// leaves the record to the next one.
+func (c *Client) deleteFinishedRollbackRecords(ctx context.Context, feature string, transfers, domain []*config.Transfer, holds rollbackHolds) {
 	for _, name := range slices.Sorted(maps.Keys(holds.records)) {
 		if name != feature {
 			continue
 		}
 		if !c.rollbackOvertaken(holds.records[name], transfers, domain) {
+			continue
+		}
+		if err := stopped(ctx); err != nil {
+			c.warn("the rollback record of %s stays: %v", name, err)
 			continue
 		}
 		if _, err := c.deleteRollbackRecord(name); err != nil {

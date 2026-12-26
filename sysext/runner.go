@@ -71,7 +71,9 @@ type DefaultRunner struct {
 
 // stopDelay is how long a command of a refresh gets to end after SIGTERM,
 // before it is killed.
-const stopDelay = 10 * time.Second
+//
+// It is a variable so a test does not have to wait for it.
+var stopDelay = 10 * time.Second
 
 // Refresh is RefreshContext without a time limit.
 func (r *DefaultRunner) Refresh() error {
@@ -109,7 +111,7 @@ func (r *DefaultRunner) Refresh() error {
 //
 // The end of ctx stops the command that runs, the version query included
 // (SIGTERM, then SIGKILL after 10 seconds), and starts no other one. The error
-// then wraps the one of ctx. It is nil only when every command had succeeded.
+// then wraps the one of ctx.
 func (r *DefaultRunner) RefreshContext(ctx context.Context) error {
 	version, known := r.systemdVersion(ctx)
 	noReload := !known || version >= 255

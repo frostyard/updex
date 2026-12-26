@@ -365,7 +365,7 @@ func (c *Client) installTransfers(ctx context.Context, feature string, transfers
 			// The versions that decide whether the record still holds
 			// cannot be read: link nothing, as for an unreadable record.
 			for i := range results {
-				results[i].err = fmt.Errorf("not linking feature %s: %w", feature, err)
+				results[i].err = fmt.Errorf("not linking feature %s: %w", feature, orStopped(ctx, err))
 			}
 			return results
 		}
@@ -392,7 +392,7 @@ func (c *Client) installTransfers(ctx context.Context, feature string, transfers
 		results[i].outcome = st.outcome
 		results[i].attempted = st.attempted
 		if err != nil {
-			results[i].err = err
+			results[i].err = orStopped(ctx, err)
 			failed = true
 		}
 	}
@@ -443,13 +443,9 @@ func (c *Client) installTransfers(ctx context.Context, feature string, transfers
 	// exists it keeps the rejected version.
 	if !opts.NoVacuum {
 		for i, transfer := range transfers {
-			if err := stopped(ctx); err != nil {
-				c.warn("no vacuum for %s: %v", transfer.Component, err)
-				continue
-			}
 			// A ProtectVersion= with an empty specifier fails the vacuum in
 			// sysext (nothing is removed); the error is reported below.
-			report, err := sysext.VacuumWithReport(transfer, vacuumPaths[i])
+			report, err := sysext.VacuumWithContext(ctx, transfer, vacuumPaths[i])
 			for _, name := range report.OtherSuiteRemoved {
 				c.msg("Removed other-suite image %s of %s", name, transfer.Component)
 			}
@@ -460,26 +456,40 @@ func (c *Client) installTransfers(ctx context.Context, feature string, transfers
 	}
 
 	// A newer version than the one rejected is linked for every component of
-	// the feature's own record: that rollback is over. A stopped run leaves
-	// the record to the next one.
-	if stopped(ctx) == nil {
-		c.deleteFinishedRollbackRecords(feature, transfers, opts.Domain, holds)
-	}
+	// the feature's own record: that rollback is over.
+	c.deleteFinishedRollbackRecords(ctx, feature, transfers, opts.Domain, holds)
 
 	return results
 }
 
-// errStopped marks an install that ended between two steps because its context
-// had ended.
+// errStopped marks an error whose cause is the end of the run's own context,
+// not a source, an image or this host (see classifyError).
 var errStopped = errors.New("the operation was stopped")
 
-// stopped returns an error when ctx has ended. An install calls it before
-// every step that changes something on disk.
+// stopped returns an error that wraps errStopped and ctx.Err() when ctx has
+// ended. It is the only place that decides that a run was stopped:
+//
+//   - a step that changes something on disk asks it last, after everything
+//     that can take time;
+//   - orStopped asks it about the error of a step that can take time;
+//   - updateFeatures asks it about the refresh check and at the end of the
+//     run.
 func stopped(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("%w: %w", errStopped, err)
 	}
 	return nil
+}
+
+// orStopped returns err, the error of a step that takes ctx, marked as a stop
+// when ctx has ended: a request or a command that the context ended fails with
+// a timeout or a signal, which looks like a fault of the source or the image.
+func orStopped(ctx context.Context, err error) error {
+	stop := stopped(ctx)
+	if err == nil || stop == nil || errors.Is(err, errStopped) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", stop, err)
 }
 
 // holdFeature reports that the feature's own rollback record holds it, so

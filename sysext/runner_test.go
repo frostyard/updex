@@ -362,6 +362,50 @@ wait
 	}
 }
 
+// TestRefreshContextKillsACommandThatIgnoresSIGTERM: such a command must not
+// hold the operation lock of the caller for as long as it likes.
+func TestRefreshContextKillsACommandThatIgnoresSIGTERM(t *testing.T) {
+	old := stopDelay
+	stopDelay = 300 * time.Millisecond
+	t.Cleanup(func() { stopDelay = old })
+	for _, stuck := range []string{"--version", "refresh"} {
+		t.Run(stuck, func(t *testing.T) {
+			dir := t.TempDir()
+			started := filepath.Join(dir, "started")
+			script := `#!/bin/sh
+[ "$1" = "` + stuck + `" ] || { echo "systemd 262 (262)"; exit; }
+trap '' TERM
+: > "` + started + `"
+exec sleep 20
+`
+			if err := os.WriteFile(filepath.Join(dir, "systemd-sysext"), []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			ended := make(chan time.Time, 1)
+			go func() {
+				for {
+					if _, err := os.Stat(started); err == nil || t.Context().Err() != nil {
+						ended <- time.Now()
+						cancel()
+						return
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+			}()
+			if err := (&DefaultRunner{}).RefreshContext(ctx); !errors.Is(err, context.Canceled) {
+				t.Errorf("RefreshContext = %v, want context.Canceled", err)
+			}
+			if took := time.Since(<-ended); took < stopDelay || took > 10*time.Second {
+				t.Errorf("the command ended %v after the end of the context, want about %v", took, stopDelay)
+			}
+		})
+	}
+}
+
 // TestRefreshContextStartsNothingLater: a limit that ends during a command
 // that succeeds still stops the sequence, and is no incomplete activation.
 func TestRefreshContextStartsNothingLater(t *testing.T) {

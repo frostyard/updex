@@ -99,7 +99,7 @@ Path: `RuntimePaths.LastRunPath`, default `updex.DefaultLastRunPath`
 | `refresh` | Meaning |
 | --- | --- |
 | `done` | `systemd-sysext refresh` ran and succeeded |
-| `failed` | the refresh failed |
+| `failed` | the refresh failed, or the run was stopped before it |
 | `skipped` | the refresh gate blocked it (`RefreshSkipped`, ADR-0016) |
 | `not_requested` | the run had `NoRefresh` (`--no-refresh`, the timer) |
 | `not_run` | the run was busy, or failed before the refresh |
@@ -124,7 +124,7 @@ Path: `RuntimePaths.LastRunPath`, default `updex.DefaultLastRunPath`
 | `disk_space` | the disk or the quota is full (`ENOSPC`, `EDQUOT`) |
 | `link` | the systemd-sysext link could not be moved, its old entry was refused, or a restore failed |
 | `config` | the configuration is wrong: the domain cannot be loaded, a source type or pattern, a target pattern, or a catalog signature policy that fails closed because the owning catalog is missing, cannot be loaded, or cannot be recognized |
-| `other` | everything else, also a cancelled run |
+| `other` | everything else, also a cancelled run or one that outlasted its time limit |
 
 ## Rules
 
@@ -153,8 +153,8 @@ Path: `RuntimePaths.LastRunPath`, default `updex.DefaultLastRunPath`
   (`UpdateResult.Version`); `held_by_rollback` the version the link names;
   `needs_image` and `not_linked` the staged version; `failed` the version the
   stage step selected and then failed to stage or link, when known.
-- The class of a transfer error is decided in this order: a cancelled context
-  is `other`; `ENOSPC` or `EDQUOT` anywhere in the chain is `disk_space`; a
+- The class of a transfer error is decided in this order: the end of the
+  run's context is `other`; `ENOSPC` or `EDQUOT` anywhere in the chain is `disk_space`; a
   network failure is `network`; else the outermost `internal/fault` mark set
   where the error was made; else `other`.
 - When the run error wraps `ErrSourcesUnreachable`, every `failed` feature and

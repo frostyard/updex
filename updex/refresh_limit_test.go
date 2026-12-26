@@ -3,6 +3,7 @@ package updex
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/frostyard/updex/v2/imagecompat"
 	"github.com/frostyard/updex/v2/sysext"
 )
 
@@ -102,7 +104,12 @@ func TestUpdateFeatures_NothingChangesAfterTheDeadline(t *testing.T) {
 		ended func(f *rollbackFixture) bool
 		// linked reports that every link had moved before the deadline.
 		linked bool
+		// staged are the images of alpha afterwards, by default all four.
+		staged []string
 	}{
+		{name: "after the source delivered the image", staged: []string{"1.0.0", "2.0.0", "3.0.0"}, ended: func(f *rollbackFixture) bool {
+			return f.gets() > 0
+		}},
 		{name: "before the links", ended: func(f *rollbackFixture) bool {
 			return f.staged("alpha", "4.0.0") && f.staged("beta", "4.0.0")
 		}},
@@ -111,6 +118,9 @@ func TestUpdateFeatures_NothingChangesAfterTheDeadline(t *testing.T) {
 		}},
 		{name: "after the links", linked: true, ended: func(f *rollbackFixture) bool {
 			return f.linkTarget("beta") == "beta_4.0.0.raw"
+		}},
+		{name: "during the vacuum", linked: true, staged: []string{"1.0.0", "3.0.0", "4.0.0"}, ended: func(f *rollbackFixture) bool {
+			return !f.staged("alpha", "2.0.0")
 		}},
 	}
 	for _, tt := range tests {
@@ -134,8 +144,12 @@ func TestUpdateFeatures_NothingChangesAfterTheDeadline(t *testing.T) {
 				want = map[string]string{"alpha": "4.0.0", "beta": "4.0.0"}
 			}
 			f.wantLinks(want)
-			if got := f.stagedVersions("alpha"); !slices.Equal(got, []string{"1.0.0", "2.0.0", "3.0.0", "4.0.0"}) {
-				t.Errorf("staged = %v: the vacuum ran after the deadline", got)
+			staged := tt.staged
+			if staged == nil {
+				staged = []string{"1.0.0", "2.0.0", "3.0.0", "4.0.0"}
+			}
+			if got := f.stagedVersions("alpha"); !slices.Equal(got, staged) {
+				t.Errorf("staged = %v, want %v", got, staged)
 			}
 			if got := f.readRecord(); !reflect.DeepEqual(got, record) {
 				t.Errorf("rollback record = %+v, want %+v", got, record)
@@ -153,6 +167,106 @@ func TestUpdateFeatures_NothingChangesAfterTheDeadline(t *testing.T) {
 				t.Errorf("left in the link directory: %v (%v)", entries, err)
 			}
 		})
+	}
+}
+
+// TestDeleteFinishedRollbackRecords_AsksTheDeadlineLast: reading the links can
+// outlast the deadline, so the context is asked only after it.
+func TestDeleteFinishedRollbackRecords_AsksTheDeadlineLast(t *testing.T) {
+	for _, overtaken := range []bool{false, true} {
+		f := newHeldFixture(t, "alpha")
+		if overtaken {
+			f.setup("alpha", "4.0.0", "4.0.0")
+		}
+		_, transfers, err := f.client.loadDomain("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		holds := f.client.collectRollbackHolds(transfers)
+		if len(holds.records) != 1 {
+			t.Fatalf("records = %v", holds.records)
+		}
+		record := f.readRecord()
+		asked := false
+		ctx := endsWhen{t.Context(), func() bool {
+			asked = true
+			return true
+		}}
+		f.client.deleteFinishedRollbackRecords(ctx, "grp", transfers, transfers, holds)
+		if asked != overtaken {
+			t.Errorf("overtaken %v: the context was asked: %v", overtaken, asked)
+		}
+		if got := f.readRecord(); !reflect.DeepEqual(got, record) {
+			t.Errorf("overtaken %v: record = %+v, want %+v", overtaken, got, record)
+		}
+	}
+}
+
+// stoppedErofsDump is a dump.erofs that the end of the context stops.
+type stoppedErofsDump struct {
+	fakeErofsDump
+	stopped bool
+}
+
+func (f *stoppedErofsDump) ReadFile(context.Context, string, int64, string, int) ([]byte, error) {
+	f.stopped = true
+	return nil, fmt.Errorf("%w: dump.erofs stopped: %w", imagecompat.ErrUnreadableRelease, context.DeadlineExceeded)
+}
+
+// TestUpdateFeatures_DeadlineInAnImageCheck: a check that the deadline stops
+// is a failed run, not a skipped refresh, and not a failure of the source.
+func TestUpdateFeatures_DeadlineInAnImageCheck(t *testing.T) {
+	for _, before := range []string{"link", "refresh"} {
+		t.Run("before the "+before, func(t *testing.T) {
+			image := compressedSysextImage(t, "tool", "20260101000000")
+			h := newMinImageHost(t, bootcNotInstalled(), osRelease20261001,
+				minComp{name: "tool", feature: "toolfeature", versions: map[string][]byte{newVersion: image}})
+			runner := &stoppedErofsDump{fakeErofsDump: fakeErofsDump{files: map[string]string{"extension-release.tool": ""}}}
+			cfg := h.client.config
+			cfg.ErofsDumpRunner = runner
+			cfg.Paths.LastRunPath = filepath.Join(t.TempDir(), "last-run.json")
+			h.client = NewClient(cfg)
+			// A linked image that is not merged is read only before the refresh.
+			wantOutcome, wantClass := outcomeCurrent, ""
+			if before == "link" {
+				wantOutcome, wantClass = outcomeFailed, "other"
+			} else {
+				h.preinstallImage("tool", newVersion, image, true)
+			}
+
+			ctx := endsWhen{t.Context(), func() bool { return runner.stopped }}
+			results, err := h.client.UpdateFeatures(ctx, UpdateFeaturesOptions{})
+			if !runner.stopped || !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrSourcesUnreachable) {
+				t.Errorf("UpdateFeatures = %v (image read: %v), want context.DeadlineExceeded", err, runner.stopped)
+			}
+			if len(results) != 1 || results[0].RefreshSkipped != "" || results[0].Results[0].ErrorClass != wantClass {
+				t.Errorf("results = %+v, want the class %q", results, wantClass)
+			}
+			if h.runner.refreshes != 0 {
+				t.Error("the refresh ran after the deadline")
+			}
+			rec, _ := readLastRun(t, cfg.Paths.LastRunPath)
+			if rec.Outcome != runFailed || rec.Refresh != refreshFailed {
+				t.Errorf("last run = %s, refresh %s", rec.Outcome, rec.Refresh)
+			}
+			if f := rec.Features[0]; f.Outcome != wantOutcome || f.ErrorClass != wantClass {
+				t.Errorf("feature = %+v, want %s %q", f, wantOutcome, wantClass)
+			}
+		})
+	}
+}
+
+// TestUpdateFeatures_DeadlineInTheLastStep: a runner without a context can
+// outlast the deadline and still succeed.
+func TestUpdateFeatures_DeadlineInTheLastStep(t *testing.T) {
+	runner := &sysext.MockRunner{}
+	client := refreshLimitClient(t, runner)
+	ctx := endsWhen{t.Context(), func() bool { return runner.RefreshCalled }}
+	if _, err := client.UpdateFeatures(ctx, UpdateFeaturesOptions{}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("UpdateFeatures = %v, want context.DeadlineExceeded", err)
+	}
+	if rec, _ := readLastRun(t, client.config.Paths.LastRunPath); rec.Outcome != runFailed || rec.Refresh != refreshDone {
+		t.Errorf("last run = %s, refresh %s", rec.Outcome, rec.Refresh)
 	}
 }
 

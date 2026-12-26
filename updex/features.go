@@ -1201,6 +1201,11 @@ func (c *Client) updateFeatures(ctx context.Context, opts UpdateFeaturesOptions,
 			if blocker := c.refreshGateFor(ctx, ownTransfers, pendingLinks, &runningImage{}); blocker != nil {
 				refreshSkipped = blocker.skipped()
 			}
+			if stopped(ctx) != nil {
+				// The check was stopped, so its answer says nothing about the
+				// images. refreshWithin reports the stop.
+				refreshSkipped = ""
+			}
 		}
 		if refreshSkipped != "" {
 			c.warn("%s", refreshSkipped)
@@ -1236,6 +1241,12 @@ func (c *Client) updateFeatures(ctx context.Context, opts UpdateFeaturesOptions,
 		run.refresh = refreshState
 	}
 
+	// Whatever the last steps returned, a run that has outlasted its context
+	// is not a completed one, here and in the last-run record.
+	if err := stopped(ctx); err != nil && !errors.Is(refreshErr, errStopped) {
+		refreshErr = errors.Join(refreshErr, err)
+	}
+
 	if hasErrors {
 		head := fmt.Errorf("one or more components failed to update")
 		if everySourceUnreachable(ctx, tracker, hardErrs, refreshErr) {
@@ -1256,11 +1267,11 @@ func (c *Client) updateFeatures(ctx context.Context, opts UpdateFeaturesOptions,
 // stopped halfway: a type that embeds it and has its own Refresh must get that
 // call, and a runner without a context runs to its end.
 func (c *Client) refreshWithin(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
+	if err := stopped(ctx); err != nil {
 		return err
 	}
 	if runner, ok := c.runner.(*sysext.DefaultRunner); ok {
-		return runner.RefreshContext(ctx)
+		return orStopped(ctx, runner.RefreshContext(ctx))
 	}
 	return c.runner.Refresh()
 }

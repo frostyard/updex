@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 )
 
 // Source says where NextBootImageVersion got the version.
@@ -63,6 +64,9 @@ var _ BootcRunner = DefaultBootcRunner{}
 // MaxBootcOutput, and returns an error.
 func (DefaultBootcRunner) Status(ctx context.Context) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "bootc", "status", "--json")
+	// A child of bootc that still holds the output pipe cannot keep the caller
+	// waiting after the end of ctx.
+	cmd.WaitDelay = 2 * time.Second
 	var out limitedBuffer
 	var stderr limitedBuffer
 	out.max = MaxBootcOutput

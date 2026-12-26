@@ -270,13 +270,14 @@ func (s *Service) updateFeatures(ctx context.Context, conn *net.UnixConn, gone <
 	case errors.Is(err, updex.ErrBusy):
 		s.Log.Printf("Nothing was changed: %s", cause)
 		return &reply{Error: errOperationInProgress, Parameters: struct{}{}}
-	case errors.Is(ctx.Err(), context.DeadlineExceeded):
-		// Also without an error: more than the limit is never a success.
-		s.Log.Printf("Update failed, it took longer than its time limit: %s", cause)
-		return &reply{Error: errUpdateFailed, Parameters: updateReply{Features: features, Message: textTimeLimit}}
 	case err == nil:
+		// UpdateFeatures returns an error when it has outlasted ctx, so this
+		// answer and the last-run record agree.
 		s.Log.Printf("Update finished (%d features)", len(results))
 		return &reply{Parameters: updateReply{Features: features}}
+	case ctx.Err() != nil && errors.Is(err, context.DeadlineExceeded):
+		s.Log.Printf("Update failed, it took longer than its time limit: %s", cause)
+		return &reply{Error: errUpdateFailed, Parameters: updateReply{Features: features, Message: textTimeLimit}}
 	}
 	name, message := failure(results, err)
 	if name == errActivationIncomplete {

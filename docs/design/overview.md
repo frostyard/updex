@@ -892,7 +892,7 @@ sandbox blocks shows as the component's `Error` (fail closed).
 
 ADR-0016. SDK code builds `sysext.VacuumPaths` with `Client.vacuumPaths()`,
 from the client's captured `sysextLinkDir` and `sysextHierarchies`, and never
-calls the compatibility wrappers. After a feature's links succeeded, `sysext.VacuumWithReport` (which also
+calls the compatibility wrappers. After a feature's links succeeded, `sysext.VacuumWithContext` (which also
 reports the other-suite images) keeps, for
 each transfer: the version that the sysext link `<SysextLinkDir>/<link name>`
 names (`LinkedVersionAt`); the version merged now, read from the hierarchy
@@ -1473,9 +1473,9 @@ command `updex varlink-server`:
    5 minutes, under the normal [operation lock](#operation-lock). The limit
    reaches downloads, decompression and, through
    `sysext.DefaultRunner.RefreshContext`, the commands of the refresh, and
-   `installTransfers` checks it before each link, vacuum and deletion of a
-   rollback record. The error is mapped to a Varlink error, and the results go
-   with it, with the fixed texts of `internal/varlinkservice/texts.go` in place
+   `stopped` (`updex/install.go`) asks it right before each change on disk,
+   after each failed step and at the end of the run. The error is mapped to a
+   Varlink error, and the results go with it, with the fixed texts of `internal/varlinkservice/texts.go` in place
    of SDK errors. `redact` and `NewReporter` there remove the source URLs from
    what the service writes to the journal.
 

@@ -263,7 +263,7 @@ func TestRepliesHideErrorTexts(t *testing.T) {
 	failed := func(class fault.Class) updex.UpdateResult {
 		return updex.UpdateResult{Component: "docker", Version: "29.1", Error: secret, ErrorClass: string(class)}
 	}
-	const tooOld = "refresh skipped: docker needs image >= 20261201 (running image 20261101); it takes effect at the next boot"
+	const tooOld = "refresh skipped: docker needs image >= 20261201 (running image 20261101)"
 	tests := []struct {
 		name, refreshSkipped string
 		component            updex.UpdateResult
@@ -287,7 +287,7 @@ func TestRepliesHideErrorTexts(t *testing.T) {
 		},
 		{name: "whole update", component: updex.UpdateResult{Component: "docker"}, err: errors.New(secret), wantMessage: textFailed},
 		{name: "refresh check failed", refreshSkipped: "refresh skipped: cannot check docker: " + secret + "; it takes effect at the next boot", component: updex.UpdateResult{Component: "docker"}, wantRefreshSkipped: textRefreshSkipped},
-		{name: "running image too old", refreshSkipped: tooOld, component: updex.UpdateResult{Component: "docker"}, wantRefreshSkipped: tooOld},
+		{name: "running image too old", refreshSkipped: tooOld + "; it takes effect at the next boot", component: updex.UpdateResult{Component: "docker"}, wantRefreshSkipped: tooOld},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -400,10 +400,13 @@ func TestFailedComponentIsNotOnlyAnIncompleteActivation(t *testing.T) {
 	}
 }
 
-// An update that ends after its time limit is not a success, whatever it
-// returns.
+// UpdateFeatures returns an error with the one of its context when it has
+// outlasted it. That is a failed update, whatever else the error has.
 func TestUpdateOverTheTimeLimitFails(t *testing.T) {
-	for name, err := range map[string]error{"no error": nil, "cancelled": context.DeadlineExceeded, "incomplete": sysext.ErrActivationIncomplete} {
+	for name, err := range map[string]error{
+		"stopped":    fmt.Errorf("refresh: %w", context.DeadlineExceeded),
+		"incomplete": errors.Join(sysext.ErrActivationIncomplete, context.DeadlineExceeded),
+	} {
 		t.Run(name, func(t *testing.T) {
 			c := serve(t, t.Context(), &Service{
 				authorize:   allow,

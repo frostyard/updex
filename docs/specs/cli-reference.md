@@ -655,7 +655,7 @@ disables `updex-suite-switch.service`.
 
 The package also ships `updex-varlink.socket`. Through it, a program or
 `varlinkctl` can ask for the same update as `sudo updex features update`, and
-polkit asks for an administrator password. The socket is on by default and
+polkit decides whether the caller may. The socket is on by default and
 needs systemd 262 or later. See the [Varlink interface](varlink-interface.md).
 
 ### Global flags

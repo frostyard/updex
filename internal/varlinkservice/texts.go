@@ -25,7 +25,7 @@ const (
 	textActivation  = "The extensions were merged, but their activation did not finish. A restart may finish it." + seeLog
 	textFailed      = "The update did not finish." + seeLog
 
-	textRefreshSkipped = "refresh skipped: an extension could not be checked; it takes effect at the next boot"
+	textRefreshSkipped = "refresh skipped: an extension could not be checked"
 )
 
 // componentTexts has the text for each updex.UpdateResult.ErrorClass.
@@ -40,8 +40,9 @@ var componentTexts = map[string]string{
 	"":            "not linked: another component of this feature failed",
 }
 
-// refreshTooOld is the only refresh_skipped text that has no error in it.
-var refreshTooOld = regexp.MustCompile(`^refresh skipped: [\w.+-]+ needs image >= [\w.+~-]+ \(running image [\w.+~-]+\); it takes effect at the next boot$`)
+// refreshTooOld is the only refresh_skipped text that has no error in it. A
+// reply has its first part; what the next boot can run is not checked here.
+var refreshTooOld = regexp.MustCompile(`^(refresh skipped: [\w.+-]+ needs image >= [\w.+~-]+ \(running image [\w.+~-]+\)); it takes effect at the next boot$`)
 
 // publicResults returns a copy of results with the texts for the caller.
 func publicResults(results []updex.UpdateFeaturesResult) []updex.UpdateFeaturesResult {
@@ -49,7 +50,9 @@ func publicResults(results []updex.UpdateFeaturesResult) []updex.UpdateFeaturesR
 	copy(public, results)
 	for i := range public {
 		feature := &public[i]
-		if feature.RefreshSkipped != "" && !refreshTooOld.MatchString(feature.RefreshSkipped) {
+		if tooOld := refreshTooOld.FindStringSubmatch(feature.RefreshSkipped); tooOld != nil {
+			feature.RefreshSkipped = tooOld[1]
+		} else if feature.RefreshSkipped != "" {
 			feature.RefreshSkipped = textRefreshSkipped
 		}
 		feature.Results = slices.Clone(feature.Results)

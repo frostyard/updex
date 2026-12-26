@@ -188,15 +188,15 @@ one warning line on stderr, never an error.
 
 `sysext.DefaultRunner.RefreshContext(ctx)` is the same with a context: at its
 end the running command gets SIGTERM, and SIGKILL after 10 seconds, no other
-command starts, and the error wraps `ctx.Err()`. It returns nil only when every
-command had succeeded. `UpdateFeatures` uses it when
+command starts, and the error wraps `ctx.Err()`. `UpdateFeatures` uses it when
 the runner is a `*sysext.DefaultRunner`. A type that embeds `DefaultRunner` keeps
-its own `Refresh`, which gets no context. With every runner, `UpdateFeatures`
-starts no refresh after its context has ended. It also checks the context before
-each download, link, vacuum of a transfer and deletion of a rollback record. A
-feature whose links have only partly moved gets its old links back, and its
-error wraps `ctx.Err()`. After all of its links moved, a vacuum that is left out
-is only a warning.
+its own `Refresh`, which gets no context.
+
+`UpdateFeatures` checks its context right before each download, link, removal of
+an image or a rollback record, and refresh. When the context has ended before the run has, it returns an error that wraps
+`ctx.Err()`, and the last-run record says `failed`. A transfer that fails after
+the end of the context has the class `other`. A feature whose links had not all
+moved by then gets its old links back.
 
 Other fields: if `SysextRunner` is nil it defaults to `&sysext.DefaultRunner{}`; if `SystemdManager` is nil it defaults to `systemd.NewManager()` for `/etc/systemd/system` (packaged units: `/usr/lib/systemd/system`) and the real `systemctl`; if `Progress` is nil it defaults to `reporter.NoopReporter{}`; if `HTTPClient` is nil a default `http.Client` with a 10-minute timeout, the standard 10-redirect limit, and an HTTPS-to-HTTP downgrade refusal is created via `internal/httpclient.New` — the same constructor `manifest.Fetch` and `download.Download` fall back to when their own `httpClient` parameter is nil, so the refusal is enforced consistently everywhere a caller supplies no client. HTTP-to-HTTP and HTTPS-to-HTTPS redirects remain allowed. A caller-supplied `HTTPClient` keeps its redirect policy, but updex does not use the client itself: it stores a shallow copy whose `Transport` wraps the given transport (`http.DefaultTransport` when the client has none) and keeps `Timeout`, `CheckRedirect` and `Jar`. The wrapper records, for one `UpdateFeatures` run, whether a request got an HTTP response, which the unreachable-source rule needs (see [Unreachable sources and `ErrSourcesUnreachable`](#unreachable-sources-and-errsourcesunreachable)); the caller's client is not changed. Code that replaces the client's transport after construction bypasses this tracking. `OnDownloadProgress` is called with the HTTP response content length (-1 if unknown) and must return a fresh `io.Writer` per attempt to avoid double-counting retried downloads.
 
@@ -1160,6 +1160,7 @@ recorded in [ADR-0008](../adr/0008-bounded-retry-no-resume.md).
 - `VacuumWith(t *config.Transfer, p VacuumPaths) (removed, kept []string, err error)` — Remove old staged images while keeping the linked version, the merged version, `p.ProtectVersions`, `ProtectVersion=`, the legacy `CurrentSymlink` target and the newest `InstancesMax` (default 2). Protected versions are kept in addition to the newest `InstancesMax` (one among the newest counts as one of them). Fails without deleting anything when the link or the merged state cannot be read, and before it reads the staging directory when `t.ProtectVersionError` is set (the error wraps it and `ErrProtectVersionEmptySpecifier`, class `config`, and ends in `; nothing was removed`; every vacuum and plan entry point below passes the same check); a dangling link protects nothing. `updex.Client` calls it with its captured `SysextLinkDir` and `SysextHierarchies`
 - `PlanVacuumWith(t *config.Transfer, activeVersion string, p VacuumPaths) (removed, kept []string, err error)` — The same decision without deleting files; `activeVersion` is always kept and counts as installed even before its download (dry run)
 - `VacuumWithReport(t *config.Transfer, p VacuumPaths) (VacuumReport, error)` / `PlanVacuumWithReport(t, activeVersion, p)` — `VacuumWith`/`PlanVacuumWith` that also report the other-suite images. `VacuumReport{Removed, Kept, OtherSuiteRemoved, OtherSuiteKept, OtherSuiteMergedUnknown}`: `Removed`/`Kept` are the running suite's versions; the `OtherSuite` lists are file names of images that `Target.AnySuitePatterns` matches and no current target pattern matches. For each other suite the newest version is kept and older ones are removed; the image the link points to (by base name), an image the merged state names and a legacy `CurrentSymlink` target are kept. When a hierarchy's metadata names the extension `t.Component` (an `origin` key or the bare name in the `extensions` list) and `origin` gives that same key no path whose base name is an image of the transfer, `OtherSuiteMergedUnknown` is true if there are other-suite candidates. The vacuum then checks loop backing paths across suites. Only regular files count; every read happens before any delete and fails closed (a `CurrentSymlink` that cannot be inspected is an error). Both lists are empty for a transfer without `%w`
+- `VacuumWithContext(ctx context.Context, t *config.Transfer, p VacuumPaths) (VacuumReport, error)` — `VacuumWithReport` that removes no further image once `ctx` has ended; the error then wraps `ctx.Err()`
 - `PlanVacuumAfterInstall(t *config.Transfer, activeVersion string) ([]string, []string, error)` / `PlanVacuumAfterInstallAt` — Compatibility wrappers over `PlanVacuumWith` that protect neither the linked nor the merged version
 - `Vacuum(t *config.Transfer) / VacuumAt / VacuumWithDetails(t *config.Transfer)` — Compatibility wrappers over `VacuumWith` that keep the legacy `CurrentSymlink` target, `ProtectVersion` and the newest `InstancesMax`, but not the linked or the merged version; SDK callers use `VacuumWith`
 - `RemoveAllVersions(t *config.Transfer) ([]string, error)` / `RemoveAllVersionsAt` — Remove all versions and current symlink for a component; for a target pattern with `%w`, also every other-suite image that is a regular file

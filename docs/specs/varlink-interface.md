@@ -36,7 +36,7 @@ The service returns the same text to `varlinkctl introspect`.
 
 | Parameter | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `allowInteractiveAuthentication` | bool | no | polkit may ask the user for a password. Default: false. |
+| `allowInteractiveAuthentication` | bool | no | polkit may ask the user to authenticate. Default: false. |
 
 The method updates every enabled feature as `updex features update` does with
 no options, the refresh of the merged extensions included. The reply is `features`, a list with one entry for each enabled feature that has at
@@ -64,7 +64,7 @@ A reply without an error does not always mean that the new versions run now:
 | `org.frostyard.Updex.UpdateFailed` | `features`, `message` | The update failed, or a component of it did, also when the activation did not finish either. `features` has the results so far, and can be empty. |
 | `org.frostyard.Updex.OperationInProgress` | none | Another updex operation holds the lock. No extension was changed. |
 | `org.varlink.service.PermissionDenied` | none | polkit said no, the user dismissed the question, the caller could not be identified, or polkit could not be asked. The journal has the reason. |
-| `io.systemd.InteractiveAuthenticationRequired` | none | A password is needed, and the call did not allow the question or no authentication agent runs for the caller. |
+| `io.systemd.InteractiveAuthenticationRequired` | none | The user has to authenticate, and the call did not allow the question or no authentication agent runs for the caller. |
 | `org.varlink.service.InvalidParameter` | `parameter` | The call has an unknown parameter or a wrong type. |
 
 `message` is text for people. A client decides by the error name. The texts of a
@@ -89,11 +89,10 @@ without the URLs, because they can contain passwords.
   finishes. The result is in the journal and in the
   [last-run record](last-run-record.md).
 - The update has 5 minutes from the permission on. After that, updex starts no
-  new download, link move, removal of old images of a component, or refresh
-  command. A command of the refresh that runs gets SIGTERM, and SIGKILL after
-  10 seconds. Another step that has started ends first. When only some links of
-  a feature have moved, they are put back. The answer is `UpdateFailed`, also
-  when the last step succeeded after the limit.
+  new download, link move, removal of an old image, or refresh command. A
+  command of the refresh that runs gets SIGTERM, and SIGKILL after 10 seconds.
+  When not all links of a feature have moved, they are put back. The answer is
+  `UpdateFailed`.
 - A client has 30 seconds to send a complete message, counted from the start of
   the connection or from the last reply, and 30 seconds to take a reply. Then
   the service closes the connection. The password question and the update do not
