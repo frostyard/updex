@@ -44,7 +44,9 @@ var componentTexts = map[string]string{
 }
 
 // refreshTooOld is the only refresh_skipped text that has no error in it. A
-// reply has its first part; what the next boot can run is not checked here.
+// reply has its first part; what the next boot can run is not checked here. The
+// SDK uses it also for a running image without a version, with
+// updex.ErrRefreshUnchecked.
 var refreshTooOld = regexp.MustCompile(`^(refresh skipped: [\w.+-]+ needs image >= [\w.+~-]+ \(running image [\w.+~-]+\)); it takes effect at the next boot$`)
 
 // publicResults returns a copy of results with the texts for the caller. err is
@@ -54,7 +56,7 @@ func publicResults(results []updex.UpdateFeaturesResult, err error) []updex.Upda
 	copy(public, results)
 	for i := range public {
 		feature := &public[i]
-		if tooOld := refreshTooOld.FindStringSubmatch(feature.RefreshSkipped); tooOld != nil {
+		if tooOld := refreshTooOld.FindStringSubmatch(feature.RefreshSkipped); tooOld != nil && !errors.Is(err, updex.ErrRefreshUnchecked) {
 			feature.RefreshSkipped = tooOld[1]
 		} else if feature.RefreshSkipped != "" {
 			feature.RefreshSkipped = textRefreshSkipped

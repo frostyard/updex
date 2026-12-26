@@ -220,17 +220,23 @@ func TestVarlinkUpdateWritesNoSourceURL(t *testing.T) {
 
 // TestVarlinkUpdateNeedsADecisionAboutTheRefresh: a linked image that waits for
 // a refresh belongs to a feature that is off, so the results are empty and
-// cannot say that no refresh ran. An image that updex cannot read is an error;
-// one that only waits for a newer base image is not.
+// cannot say that no refresh ran. An image that updex cannot read is an error,
+// and so is one with a minimum image version when the version of the running
+// image is not known. One that only waits for a newer base image is not.
 func TestVarlinkUpdateNeedsADecisionAboutTheRefresh(t *testing.T) {
 	unreadable := make([]byte, 4096)
 	copy(unreadable[1024:], []byte{0xE2, 0xE1, 0xF5, 0xE0}) // EROFS, and nothing else
+	bound := testutil.SysextImage(t, "beta", "ID=_any\nSYSEXT_ID=beta\nUPDEX_MIN_IMAGE_VERSION=20270101000000\n")
+	const running = "IMAGE_VERSION=20261001000000\n"
 	for name, test := range map[string]struct {
-		image []byte
-		want  error
+		image   []byte
+		running string
+		want    error
 	}{
-		"unreadable": {unreadable, updex.ErrRefreshUnchecked},
-		"held":       {testutil.SysextImage(t, "beta", "ID=_any\nSYSEXT_ID=beta\nUPDEX_MIN_IMAGE_VERSION=20270101000000\n"), nil},
+		"unreadable":                        {unreadable, running, updex.ErrRefreshUnchecked},
+		"held":                              {bound, running, nil},
+		"running image without a version":   {bound, "", updex.ErrRefreshUnchecked},
+		"running image version not numeric": {bound, "IMAGE_VERSION=latest\n", updex.ErrRefreshUnchecked},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newStatusHost(t)
@@ -240,7 +246,7 @@ func TestVarlinkUpdateNeedsADecisionAboutTheRefresh(t *testing.T) {
 				t.Fatal(err)
 			}
 			osRelease := filepath.Join(t.TempDir(), "os-release")
-			if err := os.WriteFile(osRelease, []byte("ID=snow\nIMAGE_VERSION=20261001000000\n"), 0o644); err != nil {
+			if err := os.WriteFile(osRelease, []byte("ID=snow\n"+test.running), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			root := t.TempDir()

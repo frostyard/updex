@@ -292,6 +292,7 @@ func TestRepliesHideErrorTexts(t *testing.T) {
 		},
 		{name: "whole update", component: updex.UpdateResult{Component: "docker"}, err: errors.New(secret), wantMessage: textFailed},
 		{name: "refresh check failed", refreshSkipped: "refresh skipped: cannot check docker: " + secret + "; it takes effect at the next boot", component: updex.UpdateResult{Component: "docker"}, wantRefreshSkipped: textRefreshSkipped},
+		{name: "running image unknown", refreshSkipped: "refresh skipped: docker needs image >= 20261201 (running image unknown); it takes effect at the next boot", component: updex.UpdateResult{Component: "docker"}, err: fmt.Errorf("%w: %s", updex.ErrRefreshUnchecked, secret), wantRefreshSkipped: textRefreshSkipped, wantMessage: textRefreshUnchecked},
 		{name: "running image too old", refreshSkipped: tooOld + "; it takes effect at the next boot", component: updex.UpdateResult{Component: "docker"}, wantRefreshSkipped: tooOld},
 	}
 	for _, test := range tests {

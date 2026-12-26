@@ -1211,7 +1211,7 @@ func (c *Client) updateFeatures(ctx context.Context, opts UpdateFeaturesOptions,
 			c.warnPendingActivations(pending, opts.DryRun)
 			if blocker := c.refreshGateFor(ctx, ownTransfers, pendingLinks, &runningImage{}); blocker != nil {
 				refreshSkipped = blocker.skipped()
-				if opts.FailUncheckedRefresh && blocker.err != nil {
+				if opts.FailUncheckedRefresh && blocker.unchecked() {
 					uncheckedErr = fmt.Errorf("%w: %s", ErrRefreshUnchecked, blocker.reason())
 				}
 			}

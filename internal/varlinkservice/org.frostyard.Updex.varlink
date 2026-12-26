@@ -51,7 +51,9 @@ type FeatureUpdate (
   results: []ComponentUpdate,
   inactive: ?[]InactiveTransfer,
   pending_activations: ?[]PendingActivation,
-  # Why the refresh was left out. This is not an error.
+  # Why the refresh was left out. When an extension could not be checked, the
+  # reply is the error UpdateFailed. When the running image is too old for an
+  # extension, that alone is not an error.
   refresh_skipped: ?string
 )
 

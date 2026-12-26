@@ -61,7 +61,9 @@ type UpdateFeaturesOptions struct {
 	// when it skips the refresh because it could not check a sysext that the
 	// refresh may activate. Without it, only
 	// UpdateFeaturesResult.RefreshSkipped says so, and a run with no results
-	// does not. A sysext that needs a newer image is not an error.
+	// does not. A sysext that needs a newer image is not an error, but one
+	// that needs a minimum image version is when the running image has no
+	// numeric IMAGE_VERSION.
 	FailUncheckedRefresh bool
 }
 
