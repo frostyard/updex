@@ -489,20 +489,10 @@ after a suite switch the link still points to the old suite's image), an image
 that the merged state records, and a legacy `CurrentSymlink` target. Only
 regular files count. It reads the link, the `CurrentSymlink` and the merged
 state before it deletes anything, and deletes nothing when it cannot read them.
-When the merged state names the extension `<component>` but gives it no image
-file of the transfer (systemd older than 258 writes only the extension name to
-`extensions`), it keeps every image of the other suites; another merged
-extension whose name happens to match the pattern does not change that. `features disable --now` removes the images of every
-suite (a match only by the suite wildcard is removed only when it is a regular
-file), and requires `--force` when an image of any suite is active.
-
-This rule for systemd older than 258 is the accepted design, not a gap: the
-merged-state metadata there names only the extension, so while the feature is
-merged the vacuum cannot tell which image is in use and keeps every image of
-the other suites (`VacuumReport.OtherSuiteMergedUnknown`; it fails closed).
-`features disable --now --force` still removes them. A Debian forky host
-(systemd 262) gets the full cleanup; a Debian trixie host (systemd 257) keeps
-the other-suite images while the feature is merged.
+For [names-only merge records](cli-reference.md#what-the-vacuum-keeps), loop
+backing files can protect images of any suite, with the old link as a fallback.
+`features disable --now` removes the images of every suite and requires
+`--force` when an image of any suite is active.
 
 Dry-run updates call `sysext.PlanVacuumWithReport` (`PlanVacuumWith` plus the other-suite images) with the would-install version as the active-version override, which lets the SDK report `RemovedVersions` and `RemovedOtherSuiteImages` without touching disk. Real installs call `sysext.VacuumWith`, so the update result currently does not include removed-version details for non-dry-run runs.
 

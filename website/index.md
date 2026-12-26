@@ -72,8 +72,8 @@ most 3 times, and then stays failed until the next boot. Its log is
 `journalctl -u updex-suite-switch.service`. Later `features update` runs
 remove the images of other suites, but keep the newest one of each other
 suite, the linked image, and a merged image. A switch back can then link the
-kept image without a download. With systemd older than 258, as on Debian
-trixie, every other-suite image stays while the feature is merged. See [What
+kept image without a download. With systemd older than 258, as on Debian trixie,
+updex checks loop backing files to identify images still in use. See [What
 the vacuum
 keeps](https://github.com/frostyard/updex/blob/28f1b87e4102cb3654af51e268d60f49205203d6/docs/specs/cli-reference.md#what-the-vacuum-keeps).
 

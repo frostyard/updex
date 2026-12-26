@@ -497,8 +497,7 @@ type VacuumReport struct {
 	OtherSuiteKept []string
 	// OtherSuiteMergedUnknown reports that the merged-state metadata names
 	// the component but no image file of it (older metadata with only the
-	// extension name), so the vacuum kept every image of another suite: the
-	// merged image could be any of them.
+	// extension name), and there were other-suite images to consider.
 	OtherSuiteMergedUnknown bool
 }
 
@@ -519,10 +518,18 @@ type VacuumPaths struct {
 
 	// Hierarchies are the hierarchies whose .systemd-sysext directory records
 	// the images merged now (ADR-0015). The version recorded there is kept,
-	// because the running system uses it. A merged image whose version the
-	// metadata does not record (UnknownVersion) protects nothing. An empty
-	// slice skips this protection.
+	// because the running system uses it. Names-only metadata uses loop backing
+	// files instead. An empty slice skips this protection.
 	Hierarchies []string
+
+	// SysBlockDir is the directory containing loop devices' backing_file
+	// attributes. Empty uses /sys/block.
+	SysBlockDir string
+
+	// PreviousLinkTarget is the sysext link target before an update. When
+	// the merge names the extension but no loop backing paths are readable,
+	// the vacuum also keeps the candidate with this file name, if any.
+	PreviousLinkTarget string
 
 	// ProtectVersions are further versions to keep, such as a version that a
 	// rollback rejected. Empty entries are ignored.
@@ -592,7 +599,10 @@ func vacuumWithDetailsAt(t *config.Transfer, defaultDir string) (removed []strin
 // Protected versions are kept in addition to the newest InstancesMax
 // versions; a protected version that is among the newest counts as one of
 // them. A host that has linked a new revision but still runs an older one
-// therefore keeps up to InstancesMax+1 images.
+// normally keeps up to InstancesMax+1 images. When the merge metadata names
+// the extension but does not identify its image, the vacuum also keeps
+// candidates backing loop devices, or p.PreviousLinkTarget if no backing
+// paths are readable.
 //
 // For a transfer whose target pattern contains %w, the images of other
 // suites (config.TargetSection.AnySuitePatterns: an any-suite pattern
@@ -617,11 +627,9 @@ func VacuumWithReport(t *config.Transfer, p VacuumPaths) (VacuumReport, error) {
 	return planVacuum(t, "", true, p)
 }
 
-// protectedVersions returns the versions the vacuum must keep for reasons
-// other than their rank: linked, merged and explicitly protected versions.
-// It reads the link and the merged-state metadata before the vacuum deletes
-// anything, and fails on a read error instead of guessing.
-func protectedVersions(t *config.Transfer, patterns []*version.Pattern, p VacuumPaths) (map[string]bool, error) {
+// protectedVersions returns the linked and explicitly protected versions.
+// The vacuum checks merge metadata separately, across all suites.
+func protectedVersions(t *config.Transfer, p VacuumPaths) (map[string]bool, error) {
 	protected := make(map[string]bool)
 
 	if t.Transfer.ProtectVersion != "" {
@@ -643,45 +651,16 @@ func protectedVersions(t *config.Transfer, patterns []*version.Pattern, p Vacuum
 		}
 	}
 
-	for _, hierarchy := range p.Hierarchies {
-		merged, err := mergedVersionInHierarchy(t, patterns, hierarchy)
-		if err != nil {
-			return nil, fmt.Errorf("read merged version: %w", err)
-		}
-		if merged != "" && merged != UnknownVersion {
-			protected[merged] = true
-		}
-	}
-
 	return protected, nil
 }
 
-// otherSuiteProtected returns the file names of images that the vacuum must
-// keep whatever their suite: the base name the sysext link points to, the
-// target of a legacy CurrentSymlink, and the base names the merged-state
-// metadata records. Like protectedVersions it reads everything before the
-// vacuum deletes anything, and fails on a read error instead of guessing.
-//
-// keepAll reports that a hierarchy's metadata names the extension
-// t.Component (an origin key, or the bare name in the older extensions list)
-// and origin gives that key no path whose base name is an image of the
-// transfer: the merged image could be any of them, so the vacuum keeps every
-// image of another suite. Another entry never resolves it, even one that
-// matches the transfer's pattern.
-func otherSuiteProtected(t *config.Transfer, current, anySuite []*version.Pattern, p VacuumPaths) (protected map[string]bool, keepAll bool, err error) {
-	protected = make(map[string]bool)
-	isImage := func(name string) bool {
-		if _, _, ok := version.ExtractVersionParsed(name, current); ok {
-			return true
-		}
-		_, _, ok := otherSuiteName(name, current, anySuite)
-		return ok
-	}
-
+// protectOtherSuiteLinks adds the sysext link and legacy CurrentSymlink
+// targets to the set of image names the vacuum must keep.
+func protectOtherSuiteLinks(t *config.Transfer, p VacuumPaths, protected map[string]bool) error {
 	// A legacy CurrentSymlink target is kept too, as for the running suite.
 	target, err := currentSymlinkTarget(t, p.DefaultDir)
 	if err != nil {
-		return nil, false, err
+		return err
 	}
 	if target != "" {
 		protected[target] = true
@@ -694,15 +673,36 @@ func otherSuiteProtected(t *config.Transfer, current, anySuite []*version.Patter
 		case err == nil && info.Mode()&os.ModeSymlink != 0:
 			target, err := os.Readlink(linkPath)
 			if err != nil {
-				return nil, false, fmt.Errorf("read linked version: failed to read sysext link: %w", err)
+				return fmt.Errorf("read linked version: failed to read sysext link: %w", err)
 			}
 			protected[filepath.Base(target)] = true
 		case err != nil && !os.IsNotExist(err):
-			return nil, false, fmt.Errorf("read linked version: failed to stat sysext link: %w", err)
+			return fmt.Errorf("read linked version: failed to stat sysext link: %w", err)
 		}
 	}
+	return nil
+}
 
-	for _, hierarchy := range p.Hierarchies {
+type vacuumMergedState struct {
+	versions map[string]bool // current-suite versions
+	names    map[string]bool // file names, used for the other suites
+	unknown  bool            // at least one hierarchy cannot identify the merged image
+}
+
+// readVacuumMergedState checks all hierarchies before any deletion. If any
+// hierarchy names the extension without identifying its image, the vacuum
+// consults loop backing files. The current link may have moved since merge.
+func readVacuumMergedState(t *config.Transfer, current, anySuite []*version.Pattern, hierarchies []string) (vacuumMergedState, error) {
+	state := vacuumMergedState{versions: make(map[string]bool), names: make(map[string]bool)}
+	isImage := func(name string) bool {
+		if _, _, ok := version.ExtractVersionParsed(name, current); ok {
+			return true
+		}
+		_, _, ok := otherSuiteName(name, current, anySuite)
+		return ok
+	}
+
+	for _, hierarchy := range hierarchies {
 		// named: the metadata names the extension t.Component (origin key or
 		// bare extensions entry); resolved: origin gives that same key a path
 		// whose base name is an image of the transfer. Only the entry of that
@@ -716,6 +716,9 @@ func otherSuiteProtected(t *config.Transfer, current, anySuite []*version.Patter
 		case err == nil:
 			var origin mergedExtensionOrigin
 			if json.Unmarshal(data, &origin) == nil {
+				if merged, ok := mergedVersionFromOrigin(t, current, origin); ok && merged != UnknownVersion {
+					state.versions[merged] = true
+				}
 				for key, entry := range origin.Extensions {
 					own := t.Component != "" && key == t.Component
 					if own {
@@ -725,14 +728,14 @@ func otherSuiteProtected(t *config.Transfer, current, anySuite []*version.Patter
 						continue
 					}
 					name := filepath.Base(entry.Path)
-					protected[name] = true
+					state.names[name] = true
 					if own && isImage(name) {
 						resolved = true
 					}
 				}
 			}
 		case !errors.Is(err, fs.ErrNotExist):
-			return nil, false, fmt.Errorf("read merged version: read merged state: %w", err)
+			return vacuumMergedState{}, fmt.Errorf("read merged version: read merged state: %w", err)
 		}
 
 		data, err = readLimitedFile(filepath.Join(stateDir, "extensions"), 64<<10)
@@ -746,28 +749,29 @@ func otherSuiteProtected(t *config.Transfer, current, anySuite []*version.Patter
 				if t.Component != "" && name == t.Component {
 					named = true
 				}
-				protected[name+targetExtension(t)] = true
+				imageName := name + targetExtension(t)
+				state.names[imageName] = true
+				if v, _, ok := version.ExtractVersionParsed(imageName, current); ok {
+					state.versions[v] = true
+				}
 			}
 		case !errors.Is(err, fs.ErrNotExist):
-			return nil, false, fmt.Errorf("read merged version: read merged state: %w", err)
+			return vacuumMergedState{}, fmt.Errorf("read merged version: read merged state: %w", err)
 		}
 
 		if named && !resolved {
-			keepAll = true
+			state.unknown = true
 		}
 	}
 
-	return protected, keepAll, nil
+	return state, nil
 }
 
 // planOtherSuites decides which images of other suites the vacuum keeps: for
 // each suite the newest version (every file of that version), and every
 // image named in protected. It returns the files to remove and to keep, each
 // in the order of files.
-func planOtherSuites(files []otherSuiteFile, protected map[string]bool, keepAll bool) (remove, keep []otherSuiteFile) {
-	if keepAll {
-		return nil, files
-	}
+func planOtherSuites(files []otherSuiteFile, protected map[string]bool, backingMatch func(string) bool) (remove, keep []otherSuiteFile) {
 	newest := make(map[string]string)
 	for _, f := range files {
 		if cur, ok := newest[f.suite]; !ok || version.Compare(f.version, cur) > 0 {
@@ -775,7 +779,7 @@ func planOtherSuites(files []otherSuiteFile, protected map[string]bool, keepAll 
 		}
 	}
 	for _, f := range files {
-		if protected[f.filename] || version.Compare(f.version, newest[f.suite]) == 0 {
+		if protected[f.filename] || version.Compare(f.version, newest[f.suite]) == 0 || backingMatch(f.filename) {
 			keep = append(keep, f)
 			continue
 		}
@@ -854,27 +858,34 @@ func planVacuum(t *config.Transfer, activeVersionOverride string, remove bool, p
 
 	// Decide what is protected before anything is removed, so an unreadable
 	// link or merged state fails the vacuum with every image still on disk.
-	var protected map[string]bool
+	merged, err := readVacuumMergedState(t, patterns, anySuite, p.Hierarchies)
+	if err != nil {
+		return VacuumReport{}, err
+	}
 	if len(installed) > 0 {
-		protected, err = protectedVersions(t, patterns, p)
+		protected, err := protectedVersions(t, p)
 		if err != nil {
 			return VacuumReport{}, err
 		}
+		maps.Copy(merged.versions, protected)
+	}
+	backingMatch := func(string) bool { return false }
+	if merged.unknown {
+		backingMatch = loopBackingMatch(p, targetDir)
 	}
 	var removeOthers, keepOthers []otherSuiteFile
 	if len(others) > 0 {
-		keepNames, keepAll, err := otherSuiteProtected(t, patterns, anySuite, p)
-		if err != nil {
+		if err := protectOtherSuiteLinks(t, p, merged.names); err != nil {
 			return VacuumReport{}, err
 		}
-		removeOthers, keepOthers = planOtherSuites(others, keepNames, keepAll)
-		report.OtherSuiteMergedUnknown = keepAll
+		removeOthers, keepOthers = planOtherSuites(others, merged.names, backingMatch)
+		report.OtherSuiteMergedUnknown = merged.unknown
 	}
 	for _, f := range keepOthers {
 		report.OtherSuiteKept = append(report.OtherSuiteKept, f.filename)
 	}
 
-	removed, kept, err := vacuumCurrentSuite(t, installed, activeVersionOverride, protected, remove, targetDir, patterns)
+	removed, kept, err := vacuumCurrentSuite(t, installed, activeVersionOverride, merged.versions, backingMatch, remove, targetDir, patterns)
 	report.Removed, report.Kept = removed, kept
 	if err != nil {
 		return report, err
@@ -894,7 +905,7 @@ func planVacuum(t *config.Transfer, activeVersionOverride string, remove bool, p
 
 // vacuumCurrentSuite applies the retention rule to the images of the running
 // suite (installed) and removes the ones it does not keep when remove is set.
-func vacuumCurrentSuite(t *config.Transfer, installed []versionFile, activeVersionOverride string, protected map[string]bool, remove bool, targetDir string, patterns []*version.Pattern) (removed []string, kept []string, err error) {
+func vacuumCurrentSuite(t *config.Transfer, installed []versionFile, activeVersionOverride string, protected map[string]bool, backingMatch func(string) bool, remove bool, targetDir string, patterns []*version.Pattern) (removed []string, kept []string, err error) {
 	if len(installed) == 0 {
 		return nil, nil, nil
 	}
@@ -935,7 +946,7 @@ func vacuumCurrentSuite(t *config.Transfer, installed []versionFile, activeVersi
 		}
 
 		// Always keep the linked, merged and protected versions.
-		if protected[v] {
+		if protected[v] || (vf.filename != "" && backingMatch(vf.filename)) {
 			kept = append(kept, v)
 			continue
 		}

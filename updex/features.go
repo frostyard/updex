@@ -1125,8 +1125,8 @@ func (c *Client) updateFeatures(ctx context.Context, opts UpdateFeaturesOptions,
 					result.NextActionMessage = "Would download and install version " + v
 					if !opts.NoVacuum {
 						// The link moves to this version, so the plan does not
-						// protect the version it names now.
-						paths := c.vacuumPaths(in.rejected)
+						// protect the old target unless it needs the fallback.
+						paths := c.vacuumPaths(transfer, in.rejected)
 						paths.LinkDir = ""
 						plan, err := sysext.PlanVacuumWithReport(transfer, v, paths)
 						if err != nil {

@@ -1179,6 +1179,7 @@ func TestVacuumWithProtectsLinkedAndMergedVersions(t *testing.T) {
 				DefaultDir:  stagingDir,
 				LinkDir:     t.TempDir(),
 				Hierarchies: []string{t.TempDir()},
+				SysBlockDir: t.TempDir(),
 			},
 		}
 	}
@@ -1223,6 +1224,16 @@ func TestVacuumWithProtectsLinkedAndMergedVersions(t *testing.T) {
 			setup: func(t *testing.T, f *fixture) {
 				linkVersion(t, *f, "4.0.0")
 				merged(t, *f, "1.0.0")
+			},
+			wantKept:    []string{"4.0.0", "3.0.0", "1.0.0"},
+			wantRemoved: []string{"2.0.0"},
+		},
+		{
+			name:     "versioned name in extensions protects the older merged image",
+			versions: []string{"1.0.0", "2.0.0", "3.0.0", "4.0.0"},
+			setup: func(t *testing.T, f *fixture) {
+				linkVersion(t, *f, "4.0.0")
+				writeMergedStateFile(t, f.paths.Hierarchies[0], "extensions", "myext_1.0.0\n")
 			},
 			wantKept:    []string{"4.0.0", "3.0.0", "1.0.0"},
 			wantRemoved: []string{"2.0.0"},
@@ -1284,14 +1295,16 @@ func TestVacuumWithProtectsLinkedAndMergedVersions(t *testing.T) {
 			wantRemoved: []string{"1.0.0"},
 		},
 		{
-			name:     "merged image with unknown version protects nothing",
-			versions: []string{"1.0.0", "2.0.0", "3.0.0"},
+			name:     "bare name still checks loops when another hierarchy has origin",
+			versions: []string{"1.0.0", "2.0.0", "3.0.0", "4.0.0"},
 			setup: func(t *testing.T, f *fixture) {
-				linkVersion(t, *f, "3.0.0")
-				writeMergedStateFile(t, f.paths.Hierarchies[0], "extensions", "myext\n")
+				merged(t, *f, "2.0.0")
+				other := t.TempDir()
+				writeMergedStateFile(t, other, "extensions", "myext\n")
+				f.paths.Hierarchies = append(f.paths.Hierarchies, other)
+				writeLoopBacking(t, f.paths.SysBlockDir, "loop0", "/lib/extensions.d/myext_1.0.0.raw")
 			},
-			wantKept:    []string{"3.0.0", "2.0.0"},
-			wantRemoved: []string{"1.0.0"},
+			wantKept: []string{"4.0.0", "3.0.0", "2.0.0", "1.0.0"},
 		},
 		{
 			name:         "ProtectVersion is kept",

@@ -140,6 +140,7 @@ func newFeatureLinkFixtureWithRunner(t *testing.T, runner sysext.SysextRunner, c
 	f.defDir = defDir
 	f.client = NewClient(ClientConfig{
 		SysextRunner: runner,
+		BootcRunner:  bootcNotInstalled(),
 		Progress:     reporter.NewTextReporter(f.out),
 		Paths: RuntimePaths{
 			DefinitionRoots:   []string{root},
@@ -750,6 +751,27 @@ func TestUpdateFeatures_KeepsMergedAndLinkedImages(t *testing.T) {
 	}
 }
 
+func TestUpdateFeatures_VacuumFallbackKeepsPreLinkTarget(t *testing.T) {
+	f := newFeatureLinkFixture(t, nil, "alpha")
+	writeNamesOnlyMergedState(t, f.hierarchy, "alpha")
+	for _, v := range []string{"0.9.0", "2.0.0"} {
+		if err := os.WriteFile(filepath.Join(f.targetDir, "alpha_"+v+".raw"), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.servers["alpha"].publish("3.0.0")
+	dry, err := f.client.UpdateFeatures(t.Context(), UpdateFeaturesOptions{DryRun: true, NoRefresh: true})
+	if err != nil || !slices.Equal(resultsByComponent(t, dry)["alpha"].RemovedVersions, []string{"0.9.0"}) {
+		t.Fatalf("dry run = %+v, %v; want only 0.9.0 removed", dry, err)
+	}
+	if _, err := f.update(); err != nil {
+		t.Fatal(err)
+	}
+	if f.linkTarget("alpha") != "alpha_3.0.0.raw" || !f.staged("alpha", "1.0.0") || f.staged("alpha", "0.9.0") {
+		t.Fatal("expected new link, old target retained, and unrelated oldest revision removed")
+	}
+}
+
 // A vacuum that cannot read the merged state deletes nothing and the update
 // still succeeds.
 func TestUpdateFeatures_VacuumFailsClosedOnUnreadableMergedState(t *testing.T) {
@@ -776,6 +798,19 @@ func TestUpdateFeatures_VacuumFailsClosedOnUnreadableMergedState(t *testing.T) {
 	}
 	if !strings.Contains(f.out.String(), "vacuum failed for alpha") {
 		t.Errorf("the vacuum failure must be reported; output:\n%s", f.out.String())
+	}
+}
+
+// Synthetic fixture from systemd v257's sysext.c write_extensions_file:
+// one image name per line, with no origin file. No live merge was run.
+func writeNamesOnlyMergedState(t *testing.T, hierarchy, name string) {
+	t.Helper()
+	dir := filepath.Join(hierarchy, sysext.MergedStateDirName)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "extensions"), []byte(name+"\n"), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }
 

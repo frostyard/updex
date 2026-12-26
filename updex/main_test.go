@@ -38,6 +38,7 @@ func TestMain(m *testing.M) {
 	catalogConfigRootsDefault = []string{filepath.Join(dir, "catalogs")}
 	catalogTargetPathDefault = filepath.Join(dir, "extensions.d")
 	sysextLinkDirDefault = filepath.Join(dir, "extensions")
+	sysBlockDirDefault = filepath.Join(dir, "sys-block")
 	runExtensionsDirDefault = filepath.Join(dir, "run-extensions")
 	sysext.MergedHierarchies = []string{filepath.Join(dir, "usr-hierarchy"), filepath.Join(dir, "opt-hierarchy")}
 
@@ -107,6 +108,7 @@ func TestDefaultClientPathsAreTemporary(t *testing.T) {
 	check("catalog target path", client.paths.catalogTargetPath)
 	check("sysext link dir", client.paths.sysextLinkDir)
 	check("run extensions dir", client.paths.runExtensionsDir)
+	check("sys block dir", client.paths.sysBlockDir)
 	check("lock path", client.paths.lockPath)
 	check("rollback dir", client.paths.rollbackDir)
 	check("last-run path", client.paths.lastRunPath)

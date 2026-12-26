@@ -286,9 +286,8 @@ Rules that a change must keep:
   they know neither the link nor the merged state. Keep the empty-specifier `ProtectVersion=` guard in
   `planVacuum`, not in a caller.
 - **Other suites (#512).** A guard recognizes every suite its removal can
-  match. Keeping other-suite images while a feature is merged on systemd older
-  than 258 is the accepted design, not a gap; decide per extension, never from
-  another entry that matches the pattern.
+  match. Vacuum uses loop backing files when merge metadata names an
+  extension without identifying its image; this does not change the guard.
 - **Refresh.** A new refresh call site goes through
   `refreshGate`/`refreshGateFor` (it checks the *running* image) and calls
   `runner.Refresh()`, never `systemd-sysext refresh` directly (ADR-0019).

@@ -417,6 +417,14 @@ func (c *Client) installTransfers(ctx context.Context, feature string, transfers
 		return results
 	}
 
+	// Capture the old link for names-only metadata with no loop evidence.
+	var vacuumPaths []sysext.VacuumPaths
+	if !opts.NoVacuum {
+		for _, transfer := range transfers {
+			vacuumPaths = append(vacuumPaths, c.vacuumPaths(transfer, holds.rejected[transfer.Component]))
+		}
+	}
+
 	// Link step: all or none.
 	if err := c.linkStaged(feature, transfers, staged, results); err != nil {
 		return results
@@ -428,15 +436,12 @@ func (c *Client) installTransfers(ctx context.Context, feature string, transfers
 	// Vacuum only after the feature's links succeeded. While the record
 	// exists it keeps the rejected version.
 	if !opts.NoVacuum {
-		for _, transfer := range transfers {
+		for i, transfer := range transfers {
 			// A ProtectVersion= with an empty specifier fails the vacuum in
 			// sysext (nothing is removed); the error is reported below.
-			report, err := sysext.VacuumWithReport(transfer, c.vacuumPaths(holds.rejected[transfer.Component]))
+			report, err := sysext.VacuumWithReport(transfer, vacuumPaths[i])
 			for _, name := range report.OtherSuiteRemoved {
 				c.msg("Removed other-suite image %s of %s", name, transfer.Component)
-			}
-			if report.OtherSuiteMergedUnknown {
-				c.msg("Kept every other-suite image of %s: the merged state names it without its image file", transfer.Component)
 			}
 			if err != nil {
 				c.warn("vacuum failed for %s: %v", transfer.Component, err)
@@ -502,17 +507,17 @@ func (c *Client) markNotLinked(feature string, results []transferInstall) {
 	}
 }
 
-// vacuumPaths returns the paths the vacuum reads for a transfer: the staging
-// fallback and the link directory the client captured at construction, and
-// its merged-state hierarchies. protect lists versions to keep besides, such
-// as the version a rollback record rejected for the transfer; empty entries
-// are ignored.
-func (c *Client) vacuumPaths(protect ...string) sysext.VacuumPaths {
+// vacuumPaths captures the current link before a real or planned link move.
+// The old target is only a fallback when loop evidence is unavailable.
+func (c *Client) vacuumPaths(t *config.Transfer, protect string) sysext.VacuumPaths {
+	previous, _ := os.Readlink(filepath.Join(c.paths.sysextLinkDir, sysext.SysextLinkName(t)))
 	return sysext.VacuumPaths{
-		DefaultDir:      c.paths.sysextLinkDir,
-		LinkDir:         c.paths.sysextLinkDir,
-		Hierarchies:     c.paths.sysextHierarchies,
-		ProtectVersions: protect,
+		DefaultDir:         c.paths.sysextLinkDir,
+		LinkDir:            c.paths.sysextLinkDir,
+		Hierarchies:        c.paths.sysextHierarchies,
+		SysBlockDir:        c.paths.sysBlockDir,
+		PreviousLinkTarget: previous,
+		ProtectVersions:    []string{protect},
 	}
 }
 
