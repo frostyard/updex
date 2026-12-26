@@ -770,6 +770,11 @@ func (c *Client) disableFeature(ctx context.Context, name string, opts DisableFe
 	return result, nil
 }
 
+// ErrRefreshFailed reports that the systemd-sysext refresh at the end of
+// UpdateFeatures failed: what the run linked may not be active. A failed
+// component does not hide it. Callers can test for it with errors.Is.
+var ErrRefreshFailed = errors.New("sysext refresh failed")
+
 // UpdateFeatures downloads and installs new versions for all enabled features.
 //
 // A feature's transfers link together: UpdateFeatures downloads every
@@ -1060,12 +1065,11 @@ func (c *Client) updateFeatures(ctx context.Context, opts UpdateFeaturesOptions,
 				result.Error = in.err.Error()
 				if !in.notLinked {
 					result.ErrorClass = string(classifyError(in.err))
-				} else {
-					// The image is staged (or was already) but its link did
-					// not move; report what is on disk.
-					result.Version = in.outcome.Version
-					result.Downloaded = in.outcome.Downloaded
 				}
+				// When the image is staged (or was already), report what is on
+				// disk. The outcome is empty when the stage step failed.
+				result.Version = in.outcome.Version
+				result.Downloaded = in.outcome.Downloaded
 				c.warn("%s", result.Error)
 				featureResult.Results = append(featureResult.Results, result)
 				hasErrors = true
@@ -1225,7 +1229,7 @@ func (c *Client) updateFeatures(ctx context.Context, opts UpdateFeaturesOptions,
 			// Installs and links are on disk but not activated. Results stay
 			// populated (Installed=true is accurate); the error tells the
 			// caller activation did not happen and the CLI exits non-zero.
-			refreshErr = fmt.Errorf("sysext refresh failed: %w", err)
+			refreshErr = fmt.Errorf("%w: %w", ErrRefreshFailed, err)
 			refreshState = refreshFailed
 			c.warn("%s", refreshErr)
 		}

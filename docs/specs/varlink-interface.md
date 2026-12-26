@@ -48,6 +48,8 @@ names. These texts differ:
 
 - `error` of a component is a fixed text for the cause.
 - `refresh_skipped` is a fixed text when an extension could not be checked.
+- `next_action_message` of a component that was linked says that a reboot is
+  required only when the refresh was left out or failed.
 
 A reply without an error does not always mean that the new versions run now:
 
@@ -95,7 +97,7 @@ without the URLs, because they can contain passwords.
   that is not a failure.
 - After the 5 minutes, updex cannot read compressed images, because it starts no
   `dump.erofs`. If the refresh would activate one, the refresh is left out and
-  `refresh_skipped` says so. The links stay, and the next update refreshes.
+  `refresh_skipped` says so. The links stay.
 - systemd ends a service process, and the commands it runs, 30 minutes after
   its connection was made (`RuntimeMaxSec=`). This time includes the password
   question. The client then loses its connection and gets no reply. A client

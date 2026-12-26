@@ -255,7 +255,7 @@ func (s *Service) updateFeatures(ctx context.Context, conn *net.UnixConn, gone <
 	ctx, cancel := context.WithTimeout(ctx, cmp.Or(s.updateLimit, updateTimeout))
 	defer cancel()
 	results, err := s.Update(ctx)
-	features := publicResults(results)
+	features := publicResults(results, err)
 	cause := "no error"
 	if err != nil {
 		cause = redact(err.Error())

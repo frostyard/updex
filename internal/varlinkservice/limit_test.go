@@ -24,6 +24,9 @@ import (
 // small part of it.
 const testLimit = 2 * time.Second
 
+// rebootAdvice is the SDK's advice for a component whose link has moved.
+const rebootAdvice = "Reboot required to activate changes"
+
 // slowRunner is the real runner with a link step that outlasts the limit.
 type slowRunner struct {
 	sysext.DefaultRunner
@@ -198,6 +201,9 @@ func TestTheLimitStopsDownloads(t *testing.T) {
 			t.Errorf("%s = %+v, linked: %v", feature, result, h.linked(feature))
 		}
 	}
+	if advice := reply.Features[0].Results[0].NextActionMessage; advice != "" {
+		t.Errorf("a was refreshed, but its advice is %q", advice)
+	}
 	if got := later.Load(); got != 0 {
 		t.Errorf("the component after the limit made %d requests", got)
 	}
@@ -207,7 +213,7 @@ func TestTheLimitStopsDownloads(t *testing.T) {
 // TestNoRefreshOfACompressedImageAfterTheLimit: the refresh would activate an
 // image that updex must read with a command first, and no such command starts
 // after the limit. The link stays, and the reply says that the refresh is left
-// out. The next update makes up for it.
+// out and that a reboot is needed.
 func TestNoRefreshOfACompressedImageAfterTheLimit(t *testing.T) {
 	h := newLimitHost(t, "", "")
 	image := compressedImage(t, "a")
@@ -218,24 +224,81 @@ func TestNoRefreshOfACompressedImageAfterTheLimit(t *testing.T) {
 	if name != errUpdateFailed || reply.Message != textTimeLimit || len(reply.Features) != 2 {
 		t.Fatalf("reply = %s %+v", name, reply)
 	}
-	if a := reply.Features[0]; !a.Results[0].Linked || a.Results[0].Error != "" || a.RefreshSkipped != textRefreshSkipped || !h.linked("a") {
+	if a := reply.Features[0]; !a.Results[0].Linked || a.Results[0].Error != "" || a.Results[0].NextActionMessage != rebootAdvice || a.RefreshSkipped != textRefreshSkipped || !h.linked("a") {
 		t.Errorf("a = %+v, linked: %v", a, h.linked("a"))
 	}
 	if got, err := os.ReadFile(h.commands); !os.IsNotExist(err) {
 		t.Errorf("finished commands = %q (%v), want none", got, err)
 	}
+}
 
-	if err := os.Remove(filepath.Join(h.definitions, "b.feature")); err != nil {
+// TestNoComponentStartsAfterTheLimit: b needs no request, because its image is
+// on disk and a has fetched the manifest that both use.
+func TestNoComponentStartsAfterTheLimit(t *testing.T) {
+	h := newLimitHost(t, "", "")
+	h.runner.delay = testLimit + 100*time.Millisecond
+	h.feature("a", plainImage, sendImage(plainImage))
+	transfer, err := os.ReadFile(filepath.Join(h.definitions, "a.transfer"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(filepath.Join(h.definitions, "b.transfer")); err != nil {
-		t.Fatal(err)
+	for path, content := range map[string]string{
+		filepath.Join(h.definitions, "b.feature"):  "[Feature]\nEnabled=true\n",
+		filepath.Join(h.definitions, "b.transfer"): strings.NewReplacer("Features=a", "Features=b", h.images+"\nMatchPattern=a_", h.images+"\nMatchPattern=b_").Replace(string(transfer)),
+		filepath.Join(h.images, "b_1.raw"):         string(plainImage),
+	} {
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
-	results, err := h.client().UpdateFeatures(t.Context(), updex.UpdateFeaturesOptions{})
-	if err != nil || len(results) != 1 || results[0].RefreshSkipped != "" {
-		t.Errorf("next update = %+v, %v", results, err)
+
+	name, reply := h.update()
+	if name != errUpdateFailed || reply.Message != textTimeLimit || len(reply.Features) != 2 || !h.linked("a") {
+		t.Fatalf("reply = %s %+v, a linked: %v", name, reply, h.linked("a"))
+	}
+	if b := reply.Features[1].Results[0]; b.Error == "" || b.Linked || h.linked("b") {
+		t.Errorf("b = %+v, linked: %v", b, h.linked("b"))
 	}
 	h.wantRefresh()
+}
+
+// TestTheReplySaysWhatIsOnDisk: the limit ends while updex reads the image that
+// it has downloaded.
+func TestTheReplySaysWhatIsOnDisk(t *testing.T) {
+	h := newLimitHost(t, "", "")
+	bin, _, _ := strings.Cut(os.Getenv("PATH"), ":")
+	if err := os.WriteFile(filepath.Join(bin, "dump.erofs"), []byte("#!/bin/sh\nexec sleep 20\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	image := compressedImage(t, "a")
+	h.feature("a", image, sendImage(image))
+
+	name, reply := h.update()
+	if name != errUpdateFailed || len(reply.Features) != 1 {
+		t.Fatalf("reply = %s %+v", name, reply)
+	}
+	if _, err := os.Stat(filepath.Join(h.images, "a_1.raw")); err != nil {
+		t.Fatal(err)
+	}
+	if a := reply.Features[0].Results[0]; a.Error == "" || !a.Downloaded || a.Version != "1" || a.Installed || a.Linked || h.linked("a") {
+		t.Errorf("a = %+v, linked: %v", a, h.linked("a"))
+	}
+}
+
+// TestAFailedRefreshShowsNextToAFailedComponent: the reply is not the one of an
+// update whose refresh succeeded.
+func TestAFailedRefreshShowsNextToAFailedComponent(t *testing.T) {
+	h := newLimitHost(t, "exit 1", "")
+	h.feature("a", plainImage, sendImage(plainImage))
+	h.feature("b", plainImage, hang)
+
+	name, reply := h.update()
+	if name != errUpdateFailed || reply.Message != textRefreshFailed || len(reply.Features) != 2 {
+		t.Fatalf("reply = %s %+v, want the message %q", name, reply, textRefreshFailed)
+	}
+	if a := reply.Features[0].Results[0]; !a.Linked || a.NextActionMessage != rebootAdvice {
+		t.Errorf("a = %+v", a)
+	}
 }
 
 // TestLinksOutlastTheLimit: the limit ends while the link moves.
@@ -245,7 +308,7 @@ func TestLinksOutlastTheLimit(t *testing.T) {
 	h.feature("a", plainImage, sendImage(plainImage))
 
 	name, reply := h.update()
-	if name != "" || len(reply.Features) != 1 || !reply.Features[0].Results[0].Linked || !h.linked("a") {
+	if name != "" || len(reply.Features) != 1 || !reply.Features[0].Results[0].Linked || reply.Features[0].Results[0].NextActionMessage != "" || !h.linked("a") {
 		t.Errorf("reply = %s %+v, linked: %v", name, reply, h.linked("a"))
 	}
 	h.wantRefresh()
@@ -271,8 +334,13 @@ func TestTheRefreshOutlastsTheLimit(t *testing.T) {
 			if name != test.wantName || reply.Message != test.wantMessage || len(reply.Features) != 1 || !reply.Features[0].Results[0].Linked {
 				t.Errorf("reply = %s %+v, want %s %q", name, reply, test.wantName, test.wantMessage)
 			}
+			wantAdvice := rebootAdvice
 			if test.wantName == "" {
+				wantAdvice = ""
 				h.wantRefresh()
+			}
+			if got := reply.Features[0].Results[0].NextActionMessage; got != wantAdvice {
+				t.Errorf("next_action_message = %q, want %q", got, wantAdvice)
 			}
 		})
 	}

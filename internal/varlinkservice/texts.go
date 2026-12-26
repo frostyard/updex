@@ -19,12 +19,13 @@ import (
 const (
 	seeLog = " The system log has the details."
 
-	textTimeLimit   = "One or more components could not be updated, because the update took longer than 5 minutes. You can start it again." + seeLog
-	textUnreachable = "No source of the extensions could be reached." + seeLog
-	textComponents  = "One or more components could not be updated." + seeLog
-	textBoth        = "One or more components could not be updated, and the activation of the others did not finish." + seeLog
-	textActivation  = "The extensions were merged, but their activation did not finish. A restart may finish it." + seeLog
-	textFailed      = "The update did not finish." + seeLog
+	textTimeLimit     = "One or more components could not be updated, because the update took longer than 5 minutes. You can start it again." + seeLog
+	textUnreachable   = "No source of the extensions could be reached." + seeLog
+	textComponents    = "One or more components could not be updated." + seeLog
+	textBoth          = "One or more components could not be updated, and the activation of the others did not finish." + seeLog
+	textRefreshFailed = "One or more components could not be updated, and the refresh of the extensions failed." + seeLog
+	textActivation    = "The extensions were merged, but their activation did not finish. A restart may finish it." + seeLog
+	textFailed        = "The update did not finish." + seeLog
 
 	textRefreshSkipped = "refresh skipped: an extension could not be checked"
 )
@@ -45,8 +46,9 @@ var componentTexts = map[string]string{
 // reply has its first part; what the next boot can run is not checked here.
 var refreshTooOld = regexp.MustCompile(`^(refresh skipped: [\w.+-]+ needs image >= [\w.+~-]+ \(running image [\w.+~-]+\)); it takes effect at the next boot$`)
 
-// publicResults returns a copy of results with the texts for the caller.
-func publicResults(results []updex.UpdateFeaturesResult) []updex.UpdateFeaturesResult {
+// publicResults returns a copy of results with the texts for the caller. err is
+// the error of the update.
+func publicResults(results []updex.UpdateFeaturesResult, err error) []updex.UpdateFeaturesResult {
 	public := make([]updex.UpdateFeaturesResult, len(results))
 	copy(public, results)
 	for i := range public {
@@ -56,9 +58,14 @@ func publicResults(results []updex.UpdateFeaturesResult) []updex.UpdateFeaturesR
 		} else if feature.RefreshSkipped != "" {
 			feature.RefreshSkipped = textRefreshSkipped
 		}
+		refreshed := feature.RefreshSkipped == "" && !errors.Is(err, updex.ErrRefreshFailed)
 		feature.Results = slices.Clone(feature.Results)
 		for j := range feature.Results {
 			component := &feature.Results[j]
+			if component.Linked && refreshed {
+				// The SDK always advises a reboot here.
+				component.NextActionMessage = ""
+			}
 			if component.Error == "" {
 				continue
 			}
@@ -119,6 +126,8 @@ func failure(results []updex.UpdateFeaturesResult, err, limit error) (name, mess
 		return errUpdateFailed, textUnreachable
 	case componentFailed(results) && incomplete:
 		return errUpdateFailed, textBoth
+	case componentFailed(results) && errors.Is(err, updex.ErrRefreshFailed):
+		return errUpdateFailed, textRefreshFailed
 	case componentFailed(results) && limit != nil && errors.Is(err, context.DeadlineExceeded):
 		return errUpdateFailed, textTimeLimit
 	case componentFailed(results):
