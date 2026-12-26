@@ -53,6 +53,7 @@ func TestMain(m *testing.M) {
 		// /var/lib/extensions is never read.
 		SysextLinkDir:     filepath.Join(root, "var-extensions"),
 		SysextHierarchies: hierarchies,
+		SysBlockDir:       filepath.Join(root, "sys-block"),
 		// Deliberately not created: no image is staged for a future refresh.
 		RunExtensionsDir: filepath.Join(root, "run-search", "extensions"),
 		// Every mutating handler takes this lock; the production default
@@ -115,6 +116,9 @@ func setRuntimePaths(t *testing.T, rp updex.RuntimePaths) {
 	}
 	if rp.SysextLinkDir == "" {
 		rp.SysextLinkDir = testRuntimePaths.SysextLinkDir
+	}
+	if rp.SysBlockDir == "" {
+		rp.SysBlockDir = testRuntimePaths.SysBlockDir
 	}
 	if rp.RunExtensionsDir == "" {
 		rp.RunExtensionsDir = testRuntimePaths.RunExtensionsDir
@@ -213,5 +217,6 @@ func TestHandlerTestsDoNotReadHostPaths(t *testing.T) {
 	}
 	check("catalog target path", runtimePaths.CatalogTargetPath)
 	check("sysext link dir", runtimePaths.SysextLinkDir)
+	check("sys block dir", runtimePaths.SysBlockDir)
 	check("last-run path", runtimePaths.LastRunPath)
 }

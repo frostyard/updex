@@ -85,6 +85,10 @@ type RuntimePaths struct {
 	// sysext.MergedHierarchies (/usr, /opt).
 	SysextHierarchies []string
 
+	// SysBlockDir is where vacuum looks for loop backing paths when merge
+	// metadata has only names. Zero value uses /sys/block.
+	SysBlockDir string
+
 	// LockPath is the lock file every mutating operation holds while it
 	// runs (UpdateFeatures, EnableFeature, DisableFeature, CatalogAdd,
 	// CatalogRemove, EnableDaemon and DisableDaemon, except in a dry run).
@@ -128,6 +132,7 @@ type runtimePaths struct {
 	sysextLinkDir      string
 	runExtensionsDir   string
 	sysextHierarchies  []string
+	sysBlockDir        string
 	lockPath           string
 	rollbackDir        string
 	lastRunPath        string
@@ -154,6 +159,7 @@ var (
 	catalogTargetPathDefault  string
 	sysextLinkDirDefault      string
 	runExtensionsDirDefault   string
+	sysBlockDirDefault        string
 
 	productionDefinitionRoots = slices.Clone(config.SearchRoots)
 	productionOSReleasePaths  = slices.Clone(config.OSReleasePaths)
@@ -242,6 +248,8 @@ func resolveRuntimePaths(rp RuntimePaths) runtimePaths {
 	} else {
 		p.sysextHierarchies = slices.Clone(sysext.MergedHierarchies)
 	}
+
+	p.sysBlockDir = defaultPath(sysBlockDirDefault, rp.SysBlockDir, "")
 
 	if rp.LockPath != "" {
 		p.lockPath = rp.LockPath

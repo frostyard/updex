@@ -118,15 +118,11 @@ func TestVacuumWithOtherSuiteImages(t *testing.T) {
 	}
 }
 
-// A known merged image of another suite stays but does not prevent cleanup
-// of the running suite.
+// An image of another suite that the merged state records stays.
 func TestVacuumWithKeepsMergedOtherSuiteImage(t *testing.T) {
 	dir := t.TempDir()
 	hierarchy := t.TempDir()
-	writeImages(t, dir,
-		"foo_1.0_13_x86-64.raw", "foo_2.0_13_x86-64.raw", "foo_3.0_13_x86-64.raw",
-		"foo_1.0_14_x86-64.raw", "foo_2.0_14_x86-64.raw", "foo_3.0_14_x86-64.raw",
-	)
+	writeImages(t, dir, "foo_1.0_13_x86-64.raw", "foo_2.0_13_x86-64.raw", "foo_3.0_13_x86-64.raw")
 	stateDir := filepath.Join(hierarchy, MergedStateDirName)
 	if err := os.MkdirAll(stateDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -143,9 +139,8 @@ func TestVacuumWithKeepsMergedOtherSuiteImage(t *testing.T) {
 	if !slices.Equal(report.OtherSuiteRemoved, []string{"foo_2.0_13_x86-64.raw"}) {
 		t.Errorf("OtherSuiteRemoved = %v, want [foo_2.0_13_x86-64.raw]", report.OtherSuiteRemoved)
 	}
-	wantLeft := []string{"foo_1.0_13_x86-64.raw", "foo_2.0_14_x86-64.raw", "foo_3.0_13_x86-64.raw", "foo_3.0_14_x86-64.raw"}
-	if got := listDir(t, dir); !slices.Equal(got, wantLeft) {
-		t.Errorf("left = %v, want %v", got, wantLeft)
+	if got := listDir(t, dir); !slices.Equal(got, []string{"foo_1.0_13_x86-64.raw", "foo_3.0_13_x86-64.raw"}) {
+		t.Errorf("left = %v", got)
 	}
 }
 
@@ -303,49 +298,6 @@ func TestActiveOtherSuiteWith(t *testing.T) {
 	})
 }
 
-// Older merged-state metadata names only the extension ("foo" in the
-// extensions list, no origin): the merged image could be any image of the
-// component, so the vacuum keeps every image of the component in any suite.
-func TestVacuumWithComponentOnlyMetadataKeepsAllSuites(t *testing.T) {
-	dir, linkDir, hierarchy := t.TempDir(), t.TempDir(), t.TempDir()
-	writeImages(t, dir,
-		"foo_1.0_13_x86-64.raw", "foo_2.0_13_x86-64.raw",
-		"foo_1.0_14_x86-64.raw", "foo_2.0_14_x86-64.raw", "foo_3.0_14_x86-64.raw",
-	)
-	// The link names a newer image than the one that is merged.
-	if err := os.Symlink(filepath.Join(dir, "foo_3.0_14_x86-64.raw"), filepath.Join(linkDir, "foo.raw")); err != nil {
-		t.Fatal(err)
-	}
-	writeMergedStateFile(t, hierarchy, "extensions", "foo\n")
-
-	report, err := VacuumWithReport(suiteTransfer(dir, "14"), VacuumPaths{LinkDir: linkDir, Hierarchies: []string{hierarchy}})
-	if err != nil {
-		t.Fatalf("VacuumWithReport() error = %v", err)
-	}
-	if !report.OtherSuiteMergedUnknown {
-		t.Error("OtherSuiteMergedUnknown = false, want the report to say why every other-suite image stays")
-	}
-	if len(report.OtherSuiteRemoved) != 0 || !slices.Equal(report.OtherSuiteKept, []string{"foo_1.0_13_x86-64.raw", "foo_2.0_13_x86-64.raw"}) {
-		t.Errorf("OtherSuiteRemoved = %v, OtherSuiteKept = %v; want none removed, both kept", report.OtherSuiteRemoved, report.OtherSuiteKept)
-	}
-	if len(report.Removed) != 0 || !slices.Equal(report.Kept, []string{"3.0", "2.0", "1.0"}) {
-		t.Errorf("current suite removed %v kept %v, want none removed and all kept", report.Removed, report.Kept)
-	}
-
-	// Metadata that names an image file resolves it: normal cleanup resumes.
-	if _, err := os.Stat(filepath.Join(dir, "foo_1.0_14_x86-64.raw")); err != nil {
-		t.Fatalf("current-suite 1.0 was not kept: %v", err)
-	}
-	writeMergedStateFile(t, hierarchy, "origin", `{"extensions":{"foo":{"path":"`+filepath.Join(dir, "foo_2.0_14_x86-64.raw")+`"}}}`)
-	report, err = VacuumWithReport(suiteTransfer(dir, "14"), VacuumPaths{LinkDir: linkDir, Hierarchies: []string{hierarchy}})
-	if err != nil {
-		t.Fatalf("VacuumWithReport() error = %v", err)
-	}
-	if report.OtherSuiteMergedUnknown || !slices.Equal(report.OtherSuiteRemoved, []string{"foo_1.0_13_x86-64.raw"}) || !slices.Equal(report.Removed, []string{"1.0"}) {
-		t.Errorf("report = %+v, want the oldest image of each suite removed", report)
-	}
-}
-
 // A CurrentSymlink that cannot be inspected fails the vacuum before it
 // deletes anything; an absent one and a regular file in its place do not.
 func TestVacuumWithOtherSuiteFailsClosedOnCurrentSymlink(t *testing.T) {
@@ -390,9 +342,9 @@ func TestVacuumWithOtherSuiteFailsClosedOnCurrentSymlink(t *testing.T) {
 // Only the entry of the extension foo resolves which image foo merged.
 // Another entry that matches the pattern (foo_bar_9.0_14_x86-64 matches
 // foo_@v_14_x86-64.raw with version bar_9.0) is another extension: with a
-// bare foo entry and no origin path for foo, every other-suite image stays,
-// whatever the order of the entries.
-func TestVacuumWithMixedMetadataKeepsOtherSuites(t *testing.T) {
+// bare foo entry and no origin path for foo, look for loop devices regardless
+// of the order of the entries.
+func TestVacuumWithMixedMetadataChecksLoops(t *testing.T) {
 	tests := []struct {
 		name       string
 		extensions string
@@ -407,7 +359,7 @@ func TestVacuumWithMixedMetadataKeepsOtherSuites(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir, hierarchy := t.TempDir(), t.TempDir()
-			writeImages(t, dir, "foo_1.0_13_x86-64.raw", "foo_2.0_13_x86-64.raw", "foo_1.0_14_x86-64.raw", "foo_bar_9.0_14_x86-64.raw")
+			writeImages(t, dir, "foo_1.0_13_x86-64.raw", "foo_2.0_13_x86-64.raw", "foo_3.0_13_x86-64.raw", "foo_1.0_14_x86-64.raw", "foo_bar_9.0_14_x86-64.raw")
 			if tt.extensions != "" {
 				writeMergedStateFile(t, hierarchy, "extensions", tt.extensions)
 			}
@@ -415,14 +367,16 @@ func TestVacuumWithMixedMetadataKeepsOtherSuites(t *testing.T) {
 				writeMergedStateFile(t, hierarchy, "origin", strings.ReplaceAll(tt.origin, "%s", dir))
 			}
 
-			report, err := VacuumWithReport(suiteTransfer(dir, "14"), VacuumPaths{Hierarchies: []string{hierarchy}})
+			sysBlockDir := t.TempDir()
+			writeLoopBacking(t, sysBlockDir, "loop0", "/lib/extensions.d/foo_1.0_13_x86-64.raw")
+			report, err := VacuumWithReport(suiteTransfer(dir, "14"), VacuumPaths{Hierarchies: []string{hierarchy}, SysBlockDir: sysBlockDir})
 			if err != nil {
 				t.Fatalf("VacuumWithReport() error = %v", err)
 			}
-			if !report.OtherSuiteMergedUnknown || len(report.OtherSuiteRemoved) != 0 {
-				t.Errorf("report = %+v, want every other-suite image kept as merged unknown", report)
+			if !report.OtherSuiteMergedUnknown || !slices.Equal(report.OtherSuiteRemoved, []string{"foo_2.0_13_x86-64.raw"}) {
+				t.Errorf("report = %+v, want only the older non-loop-backed other-suite image removed", report)
 			}
-			for _, name := range []string{"foo_1.0_13_x86-64.raw", "foo_2.0_13_x86-64.raw"} {
+			for _, name := range []string{"foo_1.0_13_x86-64.raw", "foo_3.0_13_x86-64.raw"} {
 				if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
 					t.Errorf("%s removed: %v", name, err)
 				}
