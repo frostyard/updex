@@ -1,0 +1,180 @@
+package updex
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/frostyard/updex/v2/sysext"
+	"github.com/frostyard/updex/v2/updex"
+	"golang.org/x/sys/unix"
+)
+
+// inheritedSocket returns one end of a connection as a bare descriptor
+// without close-on-exec, as systemd passes it, and the other end.
+func inheritedSocket(t *testing.T) (int, net.Conn) {
+	t.Helper()
+	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := os.NewFile(uintptr(fds[1]), "client")
+	defer func() { _ = file.Close() }()
+	client, err := net.FileConn(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	if _, err := unix.FcntlInt(uintptr(fds[0]), unix.F_SETFD, 0); err != nil {
+		t.Fatal(err)
+	}
+	return fds[0], client
+}
+
+// TestActivatedConnectionStaysPrivate: systemd-sysext and the other commands
+// of an update must not get the caller's connection.
+func TestActivatedConnectionStaysPrivate(t *testing.T) {
+	fd, client := inheritedSocket(t)
+	t.Setenv("LISTEN_PID", strconv.Itoa(os.Getpid()))
+	t.Setenv("LISTEN_FDS", "1")
+	t.Setenv("LISTEN_FDNAMES", "varlink")
+	t.Setenv("LISTEN_PIDFDID", "1")
+
+	conn, err := activatedConnection(fd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := exec.Command("sh", "-c", "env; ls -l /proc/self/fd").CombinedOutput()
+	if err != nil {
+		t.Fatalf("child: %v\n%s", err, child)
+	}
+	if strings.Contains(string(child), "LISTEN_") || strings.Contains(string(child), "socket:") {
+		t.Errorf("a command that the update runs gets the connection:\n%s", child)
+	}
+
+	if _, err := conn.Write([]byte("reply")); err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.Close()
+	// Another open copy of the connection would keep it from ending.
+	_ = client.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if data, err := io.ReadAll(client); err != nil || string(data) != "reply" {
+		t.Errorf("the client read %q (%v)", data, err)
+	}
+}
+
+func TestActivatedConnectionRefusesOtherStarts(t *testing.T) {
+	self := strconv.Itoa(os.Getpid())
+	for name, env := range map[string][2]string{
+		"by hand":           {"", ""},
+		"another process":   {"1", "1"},
+		"several listeners": {self, "2"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fd, _ := inheritedSocket(t)
+			t.Setenv("LISTEN_PID", env[0])
+			t.Setenv("LISTEN_FDS", env[1])
+			if conn, err := activatedConnection(fd); err == nil {
+				_ = conn.Close()
+				t.Error("activatedConnection succeeded")
+				return
+			}
+			if err := unix.Close(fd); err != nil {
+				t.Errorf("a refused start touched the descriptor: %v", err)
+			}
+		})
+	}
+	t.Run("no descriptor open", func(t *testing.T) {
+		t.Setenv("LISTEN_PID", self)
+		t.Setenv("LISTEN_FDS", "1")
+		// No process here has this many descriptors.
+		if conn, err := activatedConnection(1 << 20); err == nil {
+			_ = conn.Close()
+			t.Error("activatedConnection succeeded")
+		}
+	})
+}
+
+// TestVarlinkUpdateTakesTheOperationLock uses the real client and the real
+// operation lock. With the lock free, the update ends with the refresh that
+// merges the extensions.
+func TestVarlinkUpdateTakesTheOperationLock(t *testing.T) {
+	runner := &sysext.MockRunner{}
+	oldRunner := sysextRunner
+	sysextRunner = runner
+	t.Cleanup(func() { sysextRunner = oldRunner })
+	lock := filepath.Join(t.TempDir(), "lock")
+	setRuntimePaths(t, updex.RuntimePaths{LockPath: lock})
+	holder, err := os.Create(lock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = holder.Close() }()
+	if err := syscall.Flock(int(holder.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+
+	service := newVarlinkService("test")
+	if results, err := service.Update(t.Context()); !errors.Is(err, updex.ErrBusy) || len(results) != 0 {
+		t.Errorf("Update = %v, %v, want ErrBusy", results, err)
+	}
+	if runner.RefreshCalled {
+		t.Error("the refresh ran while another operation held the lock")
+	}
+	if err := syscall.Flock(int(holder.Fd()), syscall.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Update(t.Context()); err != nil || !runner.RefreshCalled {
+		t.Errorf("Update with a free lock = %v, refresh ran: %v", err, runner.RefreshCalled)
+	}
+}
+
+func TestVarlinkServerCommand(t *testing.T) {
+	root := NewRootCmd()
+	cmd, _, err := root.Find([]string{"varlink-server"})
+	if err != nil || cmd.Name() != "varlink-server" || !cmd.Hidden {
+		t.Fatalf("varlink-server is not a registered, hidden command (%v)", err)
+	}
+	t.Setenv("LISTEN_PID", "")
+	if err := cmd.RunE(cmd, nil); err == nil {
+		t.Error("varlink-server ran without a connection")
+	}
+
+	fd, client := inheritedSocket(t)
+	t.Setenv("LISTEN_PID", strconv.Itoa(os.Getpid()))
+	t.Setenv("LISTEN_FDS", "1")
+	conn, err := activatedConnection(fd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		defer func() { _ = conn.Close() }()
+		done <- newVarlinkService("9.9").Serve(t.Context(), conn)
+	}()
+	if _, err := client.Write([]byte(`{"method":"org.varlink.service.GetInfo"}` + "\x00")); err != nil {
+		t.Fatal(err)
+	}
+	data, err := bufio.NewReader(client).ReadBytes(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reply struct{ Parameters struct{ Version string } }
+	if err := json.Unmarshal(data[:len(data)-1], &reply); err != nil || reply.Parameters.Version != "9.9" {
+		t.Errorf("GetInfo = %s (%v)", data, err)
+	}
+	_ = client.Close()
+	if err := <-done; err != nil {
+		t.Errorf("Serve = %v", err)
+	}
+}

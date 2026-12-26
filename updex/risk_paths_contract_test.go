@@ -1050,6 +1050,13 @@ func TestRiskPathsListCoversHighRiskFiles(t *testing.T) {
 		"updex/catalog.go",
 		"updex/daemon.go",
 		"updex/fsguard.go",
+		"internal/varlinkservice/server.go",
+		"internal/varlinkservice/peer.go",
+		"internal/varlinkservice/polkit.go",
+		"cmd/updex/varlink.go",
+		"packaging/updex-varlink.socket",
+		"packaging/updex-varlink@.service",
+		"packaging/org.frostyard.Updex.policy",
 	}
 	for _, file := range required {
 		if _, err := os.Lstat(filepath.Join("..", filepath.FromSlash(file))); err != nil {

@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -24,6 +25,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 )
 
@@ -594,4 +596,50 @@ func readGlobalFlagsTable(t *testing.T) string {
 		body = body[:end]
 	}
 	return body
+}
+
+// TestVarlinkServer runs the real binary the way updex-varlink@.service does,
+// with an accepted connection as descriptor 3. The bus address leads nowhere,
+// so polkit cannot be asked and the update must be refused.
+func TestVarlinkServer(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root is not asked for permission, so the call would update this system")
+	}
+	fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, server := os.NewFile(uintptr(fds[0]), "client"), os.NewFile(uintptr(fds[1]), "server")
+	defer func() { _ = client.Close() }()
+
+	cmd := exec.Command("sh", "-c", `LISTEN_FDS=1 LISTEN_PID=$$ exec "$0" varlink-server`, updexBinary(t))
+	cmd.Env = append(os.Environ(), "DBUS_SYSTEM_BUS_ADDRESS=unix:path="+filepath.Join(t.TempDir(), "none"))
+	cmd.ExtraFiles = []*os.File{server}
+	var journal bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &journal, &journal
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	_ = server.Close()
+
+	const call = `{"method":"org.frostyard.Updex.UpdateFeatures","parameters":{"allowInteractiveAuthentication":true}}`
+	if _, err := client.WriteString(call + "\x00"); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Shutdown(int(client.Fd()), syscall.SHUT_WR); err != nil {
+		t.Fatal(err)
+	}
+	reply, err := io.ReadAll(client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"error":"org.varlink.service.PermissionDenied","parameters":{}}` + "\x00"; string(reply) != want {
+		t.Errorf("reply = %q, want %q", reply, want)
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Errorf("varlink-server: %v", err)
+	}
+	if !strings.Contains(journal.String(), "Update refused, nothing was changed: cannot ask polkit") {
+		t.Errorf("the journal does not say why:\n%s", journal.String())
+	}
 }

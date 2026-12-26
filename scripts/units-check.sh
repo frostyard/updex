@@ -57,11 +57,21 @@ done
 for name in updex-update.service updex-update.timer updex-suite-switch.service; do
     cp "$units/$name" "$dest/$name"
 done
+# The Varlink units are for systemd 262. An older systemd-analyze does not know
+# the XAttr*= settings that 262 added to socket units, so there they are left
+# out of the checked copy; every other line is still checked.
+version=$(systemd-analyze --version | sed -n '1s/^systemd \([0-9][0-9]*\).*/\1/p')
+cp packaging/updex-varlink.socket packaging/updex-varlink@.service "$dest/"
+if [ "${version:-0}" -lt 262 ]; then
+    echo "units-check: systemd ${version:-unknown} is older than 262: XAttr*= in updex-varlink.socket is not checked"
+    sed -i -E '/^XAttr(EntryPoint|Listen|Accept)=/d' "$dest/updex-varlink.socket"
+fi
 install -m 0755 "$binary" "$tmp/root/usr/bin/updex"
 status=0
 output=$(systemd-analyze verify --root="$tmp/root" \
     "$dest/updex-update.service" "$dest/updex-update.timer" \
-    "$dest/updex-suite-switch.service" 2>&1) || status=$?
+    "$dest/updex-suite-switch.service" \
+    "$dest/updex-varlink.socket" "$dest/updex-varlink@.service" 2>&1) || status=$?
 printf '%s\n' "$output"
 if [ "$status" -ne 0 ]; then
     echo "units-check: systemd-analyze verify failed with exit code $status" >&2
@@ -71,4 +81,4 @@ if printf '%s\n' "$output" | grep -q 'updex-'; then
     echo 'units-check: systemd-analyze verify reported a problem with an updex unit' >&2
     exit 1
 fi
-echo 'units-check: ok (3 units)'
+echo 'units-check: ok (5 units)'

@@ -1,0 +1,19 @@
+# The Varlink interface org.frostyard.Updex (ADR-0025). The package links this
+# unit into sockets.target.wants, so it has no [Install] section. To turn it
+# off: systemctl mask --now updex-varlink.socket
+
+[Unit]
+Description=Extension Update Service Socket (Varlink)
+Documentation=https://github.com/frostyard/updex/blob/main/docs/specs/varlink-interface.md
+ConditionCapability=CAP_SYS_ADMIN
+
+[Socket]
+ListenStream=/run/frostyard/org.frostyard.Updex
+Symlinks=/run/varlink/registry/org.frostyard.Updex
+FileDescriptorName=varlink
+SocketMode=0666
+Accept=yes
+MaxConnectionsPerSource=16
+XAttrEntryPoint=user.varlink=entrypoint
+XAttrListen=user.varlink=listen
+XAttrAccept=user.varlink=server

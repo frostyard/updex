@@ -126,6 +126,10 @@ frostyard/core, see [org-adrs.md](org-adrs.md).
 - [ADR-0024](adr/0024-give-contributors-their-own-guide.md) —
   `CONTRIBUTING.md` is a regular file for contributors, not an alias; amends
   ADR-0012
+- [ADR-0025](adr/0025-serve-extension-updates-over-varlink.md) — updex serves
+  `org.frostyard.Updex` with the one method `UpdateFeatures` on a
+  socket-activated root service (systemd 262 and later); polkit decides before
+  anything is read or written, and a started update finishes without its client
 
 ### Design
 
@@ -151,6 +155,8 @@ frostyard/core, see [org-adrs.md](org-adrs.md).
 - [Last-run record](specs/last-run-record.md) — the format 1 contract of
   `/var/lib/updex/last-run.json` that snosi's health collector reads: fields,
   enums, error classes, busy and merge rules
+- [Varlink interface](specs/varlink-interface.md) — `org.frostyard.Updex`: the
+  socket, the method `UpdateFeatures`, its errors, permission and time limits
 - [PR review rubric](specs/pr-review-rubric.md) — the checks every pull
   request review verifies and how findings are labelled
   (`docs/review-rubric.md` resolves here)

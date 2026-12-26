@@ -1,0 +1,18 @@
+# Serves one connection to updex-varlink.socket (ADR-0025).
+#
+# Never add an option here that gives the service its own mount namespace
+# (ProtectSystem=, PrivateTmp=, ReadWritePaths=, ProtectKernelTunables=, ...):
+# systemd-sysext would then merge the extensions where only this service sees
+# them. The options below are systemd.RefreshSandboxDirectives.
+
+[Unit]
+Description=Extension Update Service (Varlink)
+Documentation=https://github.com/frostyard/updex/blob/main/docs/specs/varlink-interface.md
+
+[Service]
+ExecStart=-/usr/bin/updex varlink-server
+NoNewPrivileges=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native

@@ -24,6 +24,8 @@ cmd/updex/catalog.go            catalog list|search|add|remove ([REPO/]NAME pars
 cmd/updex/daemon.go             daemon enable|disable|status SDK wrappers
 cmd/updex/units.go              hidden `units --output-dir` release command (writes
                                 the packaged timer and service; scripts/units.sh)
+cmd/updex/varlink.go            hidden `varlink-server` command (one Varlink
+                                connection from systemd; ADR-0025)
 cmd/updex/client.go             CLI → SDK client factory
 
 updex/                          Public SDK (Client + methods)
@@ -116,10 +118,15 @@ internal/fault/                 error classes (network, http_status, signature,
                                 download/, manifest/, sysext/ and updex/ make the
                                 error, read by the last-run record (module-internal,
                                 ADR-0020)
+internal/varlinkservice/        the Varlink interface org.frostyard.Updex on one
+                                connection: messages, caller identity, polkit
+                                (module-internal, ADR-0025)
 internal/testutil/              HTTP test server helpers (module-internal)
 
 tests/e2e/                      Black-box tests of the built binary
 docs/                           adr/ design/ specs/ plans/ (+ metrics/ real tree)
+packaging/                      Varlink units and polkit policy that the packages
+                                install as they are
 scripts/                        Release hooks and gate scripts (check-docs.mjs, ...)
 ```
 
@@ -1444,6 +1451,29 @@ which supersedes [ADR-0007](../adr/0007-daemon-stages-never-activates.md).
 - `ProtectSystem=full` (not `strict`) was chosen so `/var` stays writable without a `ReadWritePaths=` list: the default `/var/lib/extensions.d` staging directory, the `/var/lib/extensions` link directory, and hand-written transfers with a `Target.Path` elsewhere under `/var` keep working; `/usr`, `/boot`, `/efi`, and `/etc` are read-only, which the `--no-refresh` staged path never writes. No `CapabilityBoundingSet=` is set. Other `GenerateService` callers keep the minimal unit unless they opt in
 - In-flight cancellation: `EnableDaemon`, `DisableDaemon`, and `DaemonStatus` thread their `ctx` through every `systemd.Manager` operation they call (`Install`, `Remove`, `Enable`, `Start`, `IsEnabled`, `IsActive`, and the `daemon-reload` each triggers). `Manager` checks `ctx` before touching the runner at all, then prefers the runner's `ContextSystemctlRunner` methods (`DaemonReloadContext`, `EnableContext`, `DisableContext`, `StartContext`, `StopContext`, `IsActiveContext`, `IsEnabledContext`) when it implements that optional interface, falling back to the legacy `SystemctlRunner` methods otherwise so existing external runners stay source-compatible without gaining cancellation. `DefaultSystemctlRunner` implements both: its `*Context` methods run `systemctl` via `exec.CommandContext` and its legacy methods delegate to them with `context.Background()`. If `ctx` is canceled or expires while a `systemctl` subprocess is running, the process is killed immediately and the call returns promptly with an error matching `context.Canceled`/`context.DeadlineExceeded` (`errors.Is`) rather than the raw "signal: killed" process error
 
+### Varlink service
+
+`updex-varlink.socket` listens on `/run/frostyard/org.frostyard.Updex`
+([ADR-0025](../adr/0025-serve-extension-updates-over-varlink.md); the contract
+is the [Varlink interface spec](../specs/varlink-interface.md)). For each
+connection systemd starts `updex-varlink@.service`, which runs the hidden
+command `updex varlink-server`:
+
+1. `activatedConnection` (`cmd/updex/varlink.go`) takes descriptor 3, moves it
+   to one with close-on-exec and unsets the `LISTEN_*` variables, so the
+   commands of an update never get the connection. Their output goes to the
+   journal, because the unit's standard output is not the socket.
+2. `varlinkservice.Service.Serve` reads one JSON message at a time.
+   `UpdateFeatures` first calls `permit`: `identifyPeer` reads `SO_PEERCRED`
+   and `SO_PEERPIDFD`, and `askPolkit` calls `CheckAuthorization` on the system
+   bus. `watchHangup` cancels the open question when the client leaves.
+3. The update is `Client.UpdateFeatures` with zero options and a limit of
+   5 minutes, under the normal [operation lock](#operation-lock). The error is
+   mapped to a Varlink error, and the results go with it.
+
+The units and the policy are files in `packaging/`. They do not come from
+`updex units`, and `updex daemon` does not touch them.
+
 ## CLI Commands
 
 ```
@@ -1536,13 +1566,16 @@ Global flags:
 | `github.com/ulikunitz/xz` | XZ decompression |
 | `github.com/klauspost/compress` | ZSTD decompression |
 | `github.com/ProtonMail/go-crypto` | GPG signature verification (openpgp) |
+| `github.com/godbus/dbus/v5` | The polkit question of the Varlink service (pure Go) |
+| `golang.org/x/sys` | `SO_PEERPIDFD` and `poll` for the Varlink service |
 | `golang.org/x/term` | Terminal check: the progress bar only on a terminal stderr |
 | `github.com/erofs/go-erofs` | EROFS reader for `imagecompat/` (Apache-2.0, pure Go, standard library only) |
 
 Runtime, not a Go dependency: `erofs-utils` >= 1.8.5 (`dump.erofs`) reads a
 compressed EROFS image (`imagecompat/`). The packages declare it; a standalone
 binary needs it on the host (see the
-[packaging guide](packaging-and-maintainers.md)).
+[packaging guide](packaging-and-maintainers.md)). The packages also declare
+polkit, which only the Varlink service uses.
 
 ## CI and Releases
 
@@ -1698,8 +1731,10 @@ The packaged modes of the completions and man page are in the
 `updex-update.{timer,service}` from `updex.DaemonUnits()` and
 `updex-suite-switch.service` from `updex.SuiteSwitchUnit()`, and
 `nfpms.contents` installs all 3 (mode 0644) under `/usr/lib/systemd/system`;
-the package ships no maintainer scripts and enables nothing (see
-[Auto-update daemon](#auto-update-daemon)). `updex/units_hook_contract_test.go`
+the package ships no maintainer scripts and does not enable these units (see
+[Auto-update daemon](#auto-update-daemon)). It does start
+`updex-varlink.socket` at boot, with a link in `sockets.target.wants`
+(`updex/varlink_packaging_contract_test.go`). `updex/units_hook_contract_test.go`
 runs the hook (skipped under `-short`), compares the files byte for byte with
 the generator, pins their contract lines (also the bounded retry and that boot
 does not wait for the suite-switch unit), the `.goreleaser.yaml` hook order, the
@@ -1709,7 +1744,8 @@ steps, and runs `scripts/check-deb-units.sh` against a fake `dpkg-deb`.
 `systemd-analyze verify` exits 0 for an unknown directive, and a missing
 `systemd-analyze` fails rather than skips. After GoReleaser publishes,
 `snapshot.yml` runs `scripts/check-deb-units.sh` on the amd64 `.deb`, failing
-the nightly unless the 3 unit paths are listed as 0644 files.
+the nightly unless the 5 units and the polkit policy are listed as 0644 files
+and the link for the Varlink socket is there.
 
 Releases are tagged `vMAJOR.MINOR.PATCH`. Maintainers run `make bump`, which
 first runs `make svu-version-check` (fails with `mise install` when svu is
