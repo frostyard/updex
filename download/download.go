@@ -127,6 +127,9 @@ func resolveRetry(opts ...Option) retrySettings {
 // called with the content length after the HTTP response is received, and the
 // returned writer receives downloaded bytes for progress tracking.
 func Download(ctx context.Context, httpClient *http.Client, url, targetPath, expectedHash string, mode uint32, onProgress ProgressFunc, opts ...Option) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	// Create target directory if needed
 	targetDir := filepath.Dir(targetPath)
 	if err := dirmode.MkdirAll(targetDir, 0o755); err != nil {
@@ -260,6 +263,10 @@ func Download(ctx context.Context, httpClient *http.Client, url, targetPath, exp
 		return fmt.Errorf("failed to set file mode: %w", err)
 	}
 
+	// Nothing appears at the target after the end of ctx.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	// Atomic rename to final location
 	if err := os.Rename(tmpPath, finalPath); err != nil {
 		// Cross-device link? Try copy instead
@@ -351,6 +358,9 @@ func copyFile(ctx context.Context, src, dst string, mode os.FileMode) error {
 	}
 
 	if err := os.Chmod(tmpPath, mode); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 

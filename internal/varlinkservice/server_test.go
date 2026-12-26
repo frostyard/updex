@@ -10,12 +10,14 @@ import (
 	"io"
 	"log"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/frostyard/std/reporter"
 	"github.com/frostyard/updex/v2/internal/fault"
 	"github.com/frostyard/updex/v2/sysext"
 	"github.com/frostyard/updex/v2/updex"
@@ -254,7 +256,8 @@ func TestUpdateReplies(t *testing.T) {
 }
 
 // TestRepliesHideErrorTexts: the caller may be any local user, and the SDK's
-// texts have paths and source URLs of this system. The journal keeps them.
+// texts have paths and source URLs of this system. The journal has the paths,
+// but no URL.
 func TestRepliesHideErrorTexts(t *testing.T) {
 	const secret = "open /etc/private.conf: https://user:password@example.org/x"
 	failed := func(class fault.Class) updex.UpdateResult {
@@ -312,8 +315,14 @@ func TestRepliesHideErrorTexts(t *testing.T) {
 			}
 			_ = c.conn.Close()
 			_ = c.wait()
-			if test.err != nil && !strings.Contains(c.log.String(), secret) {
+			if test.err != nil && !strings.Contains(c.log.String(), "open /etc/private.conf: [URL removed]") {
 				t.Errorf("the log has no cause:\n%s", c.log)
+			}
+			if test.component.Error != "" && !strings.Contains(c.log.String(), "docker/docker: "+test.wantComponent) {
+				t.Errorf("the log does not say what happened to the component:\n%s", c.log)
+			}
+			if strings.Contains(c.log.String(), "password") || strings.Contains(c.log.String(), "example.org") {
+				t.Errorf("the log has the URL:\n%s", c.log)
 			}
 			if results[0].Results[0].Error != test.component.Error {
 				t.Error("the results of the update were changed in place")
@@ -322,7 +331,60 @@ func TestRepliesHideErrorTexts(t *testing.T) {
 	}
 }
 
-// A restart finishes an activation, but not a component that failed.
+// TestNoURLReachesTheJournal uses the errors that net/url and net/http make
+// from a source URL with a password, and both ways to the journal.
+func TestNoURLReachesTheJournal(t *testing.T) {
+	texts := []string{
+		"debug: downloading https://user:secret@example.org/x?token=secret → /var/lib/x",
+		"warning: https://user:se cret@example.org",
+	}
+	for _, source := range []string{
+		"https://user:secret@example.org:1/x?token=secret", "https://user:se cret@example.org/x", "https://user:secret#@example.org/x",
+		"https://user:%secret@example.org/x", "user:secret@example.org/x", "HTTPS://user:\"secret@example.org/x",
+	} {
+		request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, source, nil)
+		if err == nil {
+			client := http.Client{Transport: refuse{}}
+			_, err = client.Do(request) //nolint:bodyclose // refuse returns no response
+		}
+		if err == nil {
+			t.Fatalf("no error for %s", source)
+		}
+		texts = append(texts, fmt.Sprintf("failed to download: %v\ndocker/compose: %v", err, err))
+	}
+	var journal bytes.Buffer
+	r := NewReporter(reporter.NewTextReporter(&journal))
+	for _, text := range texts {
+		journal.Reset()
+		r.Message("%s", text)
+		r.MessagePlain("%s", text)
+		r.Warning("%s", text)
+		c := serve(t, t.Context(), &Service{authorize: allow, Update: func(context.Context) ([]updex.UpdateFeaturesResult, error) {
+			return nil, errors.New(text)
+		}})
+		c.send(updateCall)
+		c.receive()
+		_ = c.conn.Close()
+		_ = c.wait()
+		for _, got := range []string{journal.String(), c.log.String()} {
+			if strings.Contains(got, "cret") || strings.Contains(got, "example.org") || !strings.Contains(got, "[URL removed]") {
+				t.Errorf("journal of %q:\n%s", text, got)
+			}
+		}
+	}
+	if got := redact("open /etc/x: permission denied"); got != "open /etc/x: permission denied" {
+		t.Errorf("a text without a URL is now %q", got)
+	}
+}
+
+// refuse is a transport that repeats the URL in its error.
+type refuse struct{}
+
+func (refuse) RoundTrip(r *http.Request) (*http.Response, error) {
+	return nil, fmt.Errorf("refused by %s", r.URL)
+}
+
+// ActivationIncomplete is only for an update without a failed component.
 func TestFailedComponentIsNotOnlyAnIncompleteActivation(t *testing.T) {
 	c := serve(t, t.Context(), &Service{authorize: allow, Update: func(context.Context) ([]updex.UpdateFeaturesResult, error) {
 		return []updex.UpdateFeaturesResult{{Feature: "docker", Results: []updex.UpdateResult{

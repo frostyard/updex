@@ -255,13 +255,24 @@ func (s *Service) updateFeatures(ctx context.Context, conn *net.UnixConn, gone <
 	defer cancel()
 	results, err := s.Update(ctx)
 	features := publicResults(results)
+	cause := "no error"
+	if err != nil {
+		cause = redact(err.Error())
+	}
+	for _, feature := range features {
+		for _, component := range feature.Results {
+			if component.Error != "" {
+				s.Log.Printf("%s/%s: %s", feature.Feature, component.Component, component.Error)
+			}
+		}
+	}
 	switch {
 	case errors.Is(err, updex.ErrBusy):
-		s.Log.Printf("Nothing was changed: %v", err)
+		s.Log.Printf("Nothing was changed: %s", cause)
 		return &reply{Error: errOperationInProgress, Parameters: struct{}{}}
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		// Also without an error: more than the limit is never a success.
-		s.Log.Printf("Update failed, it took longer than its time limit: %v", err)
+		s.Log.Printf("Update failed, it took longer than its time limit: %s", cause)
 		return &reply{Error: errUpdateFailed, Parameters: updateReply{Features: features, Message: textTimeLimit}}
 	case err == nil:
 		s.Log.Printf("Update finished (%d features)", len(results))
@@ -269,9 +280,9 @@ func (s *Service) updateFeatures(ctx context.Context, conn *net.UnixConn, gone <
 	}
 	name, message := failure(results, err)
 	if name == errActivationIncomplete {
-		s.Log.Printf("Update finished, a restart completes its activation: %v", err)
+		s.Log.Printf("Update finished, but its activation did not: %s", cause)
 	} else {
-		s.Log.Printf("Update failed: %v", err)
+		s.Log.Printf("Update failed: %s", cause)
 	}
 	return &reply{Error: name, Parameters: updateReply{Features: features, Message: message}}
 }

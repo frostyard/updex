@@ -2,6 +2,7 @@ package updex
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/frostyard/clix"
 	"github.com/frostyard/updex/v2/sysext"
 	"github.com/frostyard/updex/v2/updex"
 	"golang.org/x/sys/unix"
@@ -176,5 +178,41 @@ func TestVarlinkServerCommand(t *testing.T) {
 	_ = client.Close()
 	if err := <-done; err != nil {
 		t.Errorf("Serve = %v", err)
+	}
+}
+
+// TestVarlinkUpdateWritesNoSourceURL runs a failing update through the real
+// client: its progress goes to the journal, and a source URL can have a
+// password.
+func TestVarlinkUpdateWritesNoSourceURL(t *testing.T) {
+	oldRunner := sysextRunner
+	sysextRunner = &sysext.MockRunner{}
+	t.Cleanup(func() { sysextRunner = oldRunner })
+	root := t.TempDir()
+	setRuntimePaths(t, updex.RuntimePaths{LockPath: filepath.Join(t.TempDir(), "lock"), DefinitionRoots: []string{root}})
+	definitions := filepath.Join(root, "sysupdate.d")
+	if err := os.MkdirAll(definitions, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{
+		"tool.feature": "[Feature]\nEnabled=true\n",
+		// The port is not a number, so the error names the URL at once.
+		"tool.transfer": "[Transfer]\nFeatures=tool\nVerify=false\n[Source]\nType=url-file\nPath=https://user:secret#@example.org\nMatchPattern=tool_@v.raw\n[Target]\nPath=" + t.TempDir() + "\nMatchPattern=tool_@v.raw\n",
+	} {
+		if err := os.WriteFile(filepath.Join(definitions, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var journal bytes.Buffer
+	oldStderr, oldSilent, oldJSON := clix.Stderr, clix.Silent, clix.JSONOutput
+	t.Cleanup(func() { clix.Stderr, clix.Silent, clix.JSONOutput = oldStderr, oldSilent, oldJSON })
+	clix.Stderr, clix.Silent, clix.JSONOutput = &journal, false, false
+	_, err := newVarlinkService("test").Update(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "secret") {
+		t.Fatalf("Update = %v, want an error with the URL", err)
+	}
+	if written := journal.String(); strings.Contains(written, "secret") || !strings.Contains(written, "[URL removed]") {
+		t.Errorf("journal:\n%s", written)
 	}
 }

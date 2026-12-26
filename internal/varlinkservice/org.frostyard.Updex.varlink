@@ -51,16 +51,17 @@ type FeatureUpdate (
   results: []ComponentUpdate,
   inactive: ?[]InactiveTransfer,
   pending_activations: ?[]PendingActivation,
-  # Why the changes wait for the next boot. This is not an error.
+  # Why the refresh was left out. This is not an error.
   refresh_skipped: ?string
 )
 
 # Downloads and installs the newest version of every enabled feature and
-# activates it, as "updex features update" does. A version that the running
-# system cannot use yet waits for the next boot (refresh_skipped), and a
-# rollback holds a feature at its version. There is one reply, when the update
-# has ended. An update that takes longer than 5 minutes fails. Closing the connection cancels a pending authentication request;
-# it does not stop an update that has started.
+# refreshes the merged extensions, as "updex features update" does. A reply
+# without an error does not always mean that the new versions run now: the
+# refresh can be left out, and a component can be held at its version. There is
+# one reply, when the update has ended. An update that takes longer than 5
+# minutes fails. Closing the connection cancels a pending authentication
+# request; it does not stop an update that has started.
 #
 # Also returns org.varlink.service.PermissionDenied and
 # io.systemd.InteractiveAuthenticationRequired.
@@ -69,8 +70,8 @@ method UpdateFeatures(
   allowInteractiveAuthentication: ?bool
 ) -> (features: []FeatureUpdate)
 
-# The extensions are updated and merged, but their activation did not finish.
-# A restart finishes it.
+# The refresh merged the extensions, but their activation did not finish. No
+# component in features has an error. A restart may help.
 error ActivationIncomplete (
   features: []FeatureUpdate,
   message: string

@@ -392,3 +392,82 @@ func TestRefreshContextStartsNothingLater(t *testing.T) {
 		})
 	}
 }
+
+// TestRefreshContextStoppedInTheLastCommands: before systemd 255 tmpfiles is
+// the last command, so no later one would report the end of the context.
+func TestRefreshContextStoppedInTheLastCommands(t *testing.T) {
+	failed := errors.New("signal: terminated")
+	tests := []struct {
+		name, last string
+		failOn     map[string]error
+		wantErr    bool
+	}{
+		{name: "tmpfiles is stopped", last: "systemd-tmpfiles --create --graceful", failOn: map[string]error{"systemd-tmpfiles --create --graceful": failed}, wantErr: true},
+		{name: "sysusers is stopped", last: "systemd-sysusers", failOn: map[string]error{"systemd-sysusers": failed}, wantErr: true},
+		{name: "sysusers failed earlier", last: "systemd-tmpfiles --create --graceful", failOn: map[string]error{"systemd-sysusers": failed}, wantErr: true},
+		{name: "everything succeeded", last: "systemd-tmpfiles --create --graceful"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var calls []string
+			var stderr bytes.Buffer
+			fake := fakeRun(tt.failOn, &calls)
+			r := &DefaultRunner{
+				stderr: &stderr,
+				output: func(string, ...string) ([]byte, error) { return []byte("systemd 254 (254)"), nil },
+				run: func(name string, args ...string) error {
+					err := fake(name, args...)
+					if calls[len(calls)-1] == tt.last {
+						cancel()
+					}
+					return err
+				},
+			}
+			err := r.RefreshContext(ctx)
+			if tt.wantErr != errors.Is(err, context.Canceled) || errors.Is(err, ErrActivationIncomplete) {
+				t.Errorf("RefreshContext = %v, want context.Canceled: %v", err, tt.wantErr)
+			}
+			if stderr.Len() > 0 {
+				t.Errorf("the stop is reported as a warning: %s", &stderr)
+			}
+			if calls[len(calls)-1] != tt.last {
+				t.Errorf("calls = %q, want none after %q", calls, tt.last)
+			}
+		})
+	}
+}
+
+// TestRefreshContextLetsTheVersionQueryEnd: the first command gets SIGTERM
+// too, not an immediate SIGKILL.
+func TestRefreshContextLetsTheVersionQueryEnd(t *testing.T) {
+	dir := t.TempDir()
+	calls := filepath.Join(dir, "calls")
+	script := `#!/bin/sh
+sleep 60 &
+trap 'kill $!; echo terminated >> "` + calls + `"; exit 1' TERM
+echo "$*" >> "` + calls + `"
+wait
+`
+	if err := os.WriteFile(filepath.Join(dir, "systemd-sysext"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		for ctx.Err() == nil {
+			if data, err := os.ReadFile(calls); err == nil && len(data) > 0 {
+				cancel()
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+	if err := (&DefaultRunner{}).RefreshContext(ctx); !errors.Is(err, context.Canceled) {
+		t.Errorf("RefreshContext = %v, want context.Canceled", err)
+	}
+	if got, err := os.ReadFile(calls); err != nil || string(got) != "--version\nterminated\n" {
+		t.Errorf("calls = %q (%v)", got, err)
+	}
+}

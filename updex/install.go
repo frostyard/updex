@@ -91,6 +91,9 @@ func (c *Client) stageTransfer(ctx context.Context, transfer *config.Transfer, o
 	if err != nil {
 		return fail(fmt.Errorf("failed to inspect installed versions: %w", err))
 	}
+	if err := stopped(ctx); err != nil {
+		return fail(err)
+	}
 	if !opts.DryRun && transfer.Target.CurrentSymlink != "" {
 		if err := sysext.RemoveLegacyCurrentSymlinkAt(transfer, c.paths.sysextLinkDir); err != nil {
 			c.warn("failed to remove legacy symlink for %s: %v", transfer.Component, err)
@@ -291,6 +294,9 @@ type installFeatureOptions struct {
 //     nothing. The check covers the relink path, because an image that was
 //     blocked earlier stays staged and the next run reaches it there.
 //   - The vacuum runs only after every link succeeded.
+//   - Once ctx has ended, no further step starts: no download, link, vacuum
+//     or deletion of a rollback record. Links that this call already moved are
+//     put back unless all of them moved.
 //
 // The result has one entry per transfer, in order. A dry run stages and
 // links nothing; it checks the images that are already staged and would be
@@ -426,7 +432,7 @@ func (c *Client) installTransfers(ctx context.Context, feature string, transfers
 	}
 
 	// Link step: all or none.
-	if err := c.linkStaged(feature, transfers, staged, results); err != nil {
+	if err := c.linkStaged(ctx, feature, transfers, staged, results); err != nil {
 		return results
 	}
 	for i := range results {
@@ -437,6 +443,10 @@ func (c *Client) installTransfers(ctx context.Context, feature string, transfers
 	// exists it keeps the rejected version.
 	if !opts.NoVacuum {
 		for i, transfer := range transfers {
+			if err := stopped(ctx); err != nil {
+				c.warn("no vacuum for %s: %v", transfer.Component, err)
+				continue
+			}
 			// A ProtectVersion= with an empty specifier fails the vacuum in
 			// sysext (nothing is removed); the error is reported below.
 			report, err := sysext.VacuumWithReport(transfer, vacuumPaths[i])
@@ -450,10 +460,26 @@ func (c *Client) installTransfers(ctx context.Context, feature string, transfers
 	}
 
 	// A newer version than the one rejected is linked for every component of
-	// the feature's own record: that rollback is over.
-	c.deleteFinishedRollbackRecords(feature, transfers, opts.Domain, holds)
+	// the feature's own record: that rollback is over. A stopped run leaves
+	// the record to the next one.
+	if stopped(ctx) == nil {
+		c.deleteFinishedRollbackRecords(feature, transfers, opts.Domain, holds)
+	}
 
 	return results
+}
+
+// errStopped marks an install that ended between two steps because its context
+// had ended.
+var errStopped = errors.New("the operation was stopped")
+
+// stopped returns an error when ctx has ended. An install calls it before
+// every step that changes something on disk.
+func stopped(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("%w: %w", errStopped, err)
+	}
+	return nil
 }
 
 // holdFeature reports that the feature's own rollback record holds it, so
@@ -686,7 +712,9 @@ func (c *Client) linkAllOrNone(transfers []*config.Transfer, link func(i int, t 
 // any link moves: a regular file at a link path is backed up as a hard link
 // and any other entry is refused. So a refused feature keeps every link (and
 // every regular file) exactly as it was.
-func (c *Client) linkStaged(feature string, transfers []*config.Transfer, staged []stagedTransfer, results []transferInstall) error {
+//
+// The end of ctx before a link moves is a failure of that link.
+func (c *Client) linkStaged(ctx context.Context, feature string, transfers []*config.Transfer, staged []stagedTransfer, results []transferInstall) error {
 	var idx []int
 	var todo []*config.Transfer
 	for i, transfer := range transfers {
@@ -696,7 +724,18 @@ func (c *Client) linkStaged(feature string, transfers []*config.Transfer, staged
 		}
 	}
 
+	if len(todo) > 0 {
+		// Before the snapshots, which can write backups.
+		if err := stopped(ctx); err != nil {
+			results[idx[0]].err = err
+			c.markNotLinked(feature, results)
+			return err
+		}
+	}
 	failed, restoreFailed, err := c.linkAllOrNone(todo, func(_ int, transfer *config.Transfer) error {
+		if err := stopped(ctx); err != nil {
+			return err
+		}
 		return c.linkToSysext(transfer)
 	})
 	if err != nil {

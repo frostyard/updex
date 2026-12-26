@@ -43,7 +43,7 @@ func newVarlinkService(version string) *varlinkservice.Service {
 		Log:     log.New(os.Stderr, "", 0),
 		Update: func(ctx context.Context) ([]updex.UpdateFeaturesResult, error) {
 			client := updex.NewClient(updex.ClientConfig{
-				Progress:        newReporter(),
+				Progress:        varlinkservice.NewReporter(newReporter()),
 				SysextRunner:    sysextRunner,
 				BootcRunner:     bootcRunner,
 				ErofsDumpRunner: erofsDumpRunner,

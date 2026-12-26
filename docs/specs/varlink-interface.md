@@ -39,8 +39,7 @@ The service returns the same text to `varlinkctl introspect`.
 | `allowInteractiveAuthentication` | bool | no | polkit may ask the user for a password. Default: false. |
 
 The method updates every enabled feature as `updex features update` does with
-no options, and then refreshes the merged extensions of the running system. The
-reply is `features`, a list with one entry for each enabled feature that has at
+no options, the refresh of the merged extensions included. The reply is `features`, a list with one entry for each enabled feature that has at
 least one transfer. A feature without transfers has no entry, so the list can be
 empty although a feature is enabled. The entries have the fields of
 `UpdateFeaturesResult` in the [SDK reference](sdk-api.md), with the same JSON
@@ -51,9 +50,9 @@ names. These texts differ:
 
 A reply without an error does not always mean that the new versions run now:
 
-- `refresh_skipped` is set when the running image cannot use an extension, or
-  that could not be checked. The refresh is then left out for the whole system,
-  and the changes wait for the next boot.
+- The refresh can be left out for the whole system, for example because the
+  running image cannot use an extension. Each entry then says why in
+  `refresh_skipped`. When `features` is empty, only the journal says it.
 - `needs_image`, `not_linked` and `held_by_rollback` mark a component that keeps
   its old version.
 
@@ -61,7 +60,7 @@ A reply without an error does not always mean that the new versions run now:
 
 | Error | Parameters | Meaning |
 | --- | --- | --- |
-| `org.frostyard.Updex.ActivationIncomplete` | `features`, `message` | Every component is updated and merged, but the activation did not finish. A restart finishes it. |
+| `org.frostyard.Updex.ActivationIncomplete` | `features`, `message` | The refresh merged the extensions, but `systemd-sysusers` failed, so accounts can be missing. No component in `features` has an `error`. A restart may help; the journal has the cause. |
 | `org.frostyard.Updex.UpdateFailed` | `features`, `message` | The update failed, or a component of it did, also when the activation did not finish either. `features` has the results so far, and can be empty. |
 | `org.frostyard.Updex.OperationInProgress` | none | Another updex operation holds the lock. No extension was changed. |
 | `org.varlink.service.PermissionDenied` | none | polkit said no, the user dismissed the question, the caller could not be identified, or polkit could not be asked. The journal has the reason. |
@@ -70,7 +69,8 @@ A reply without an error does not always mean that the new versions run now:
 
 `message` is text for people. A client decides by the error name. The texts of a
 reply never contain the error of updex itself, because that can name paths and
-source URLs of the system, and any local user can call. The journal has it.
+source URLs of the system, and any local user can call. The journal has it
+without the URLs, because they can contain passwords.
 
 ## Rules
 
@@ -88,18 +88,18 @@ source URLs of the system, and any local user can call. The journal has it.
 - When the client closes the connection after the update has started, the update
   finishes. The result is in the journal and in the
   [last-run record](last-run-record.md).
-- The update has 5 minutes from the permission on. Then updex starts nothing
-  new, stops a running command (SIGTERM, and SIGKILL after 10 seconds) and
-  releases the lock. The answer is `UpdateFailed`, also when the last step
-  succeeded after the limit. A new update continues where this one stopped. A
-  process that the kernel cannot end, for example in a disk operation that
-  hangs, can delay the answer.
+- The update has 5 minutes from the permission on. After that, updex starts no
+  new download, link move, removal of old images of a component, or refresh
+  command. A command of the refresh that runs gets SIGTERM, and SIGKILL after
+  10 seconds. Another step that has started ends first. When only some links of
+  a feature have moved, they are put back. The answer is `UpdateFailed`, also
+  when the last step succeeded after the limit.
 - A client has 30 seconds to send a complete message, counted from the start of
   the connection or from the last reply, and 30 seconds to take a reply. Then
   the service closes the connection. The password question and the update do not
   count.
 - A message longer than 64 KiB, or one that is not JSON, closes the connection.
-- The protocol does not use file descriptors, and the socket refuses them.
+- The protocol does not use file descriptors.
 - A new optional field in a result type is a compatible change. Clients MUST
   ignore fields they do not know.
 

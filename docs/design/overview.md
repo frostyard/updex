@@ -1472,9 +1472,12 @@ command `updex varlink-server`:
 3. The update is `Client.UpdateFeatures` with zero options and a limit of
    5 minutes, under the normal [operation lock](#operation-lock). The limit
    reaches downloads, decompression and, through
-   `sysext.DefaultRunner.RefreshContext`, the commands of the refresh. The error
-   is mapped to a Varlink error, and the results go with it, with the fixed
-   texts of `internal/varlinkservice/texts.go` in place of SDK errors.
+   `sysext.DefaultRunner.RefreshContext`, the commands of the refresh, and
+   `installTransfers` checks it before each link, vacuum and deletion of a
+   rollback record. The error is mapped to a Varlink error, and the results go
+   with it, with the fixed texts of `internal/varlinkservice/texts.go` in place
+   of SDK errors. `redact` and `NewReporter` there remove the source URLs from
+   what the service writes to the journal.
 
 The units and the policy are files in `packaging/`. They do not come from
 `updex units`, and `updex daemon` does not touch them.

@@ -44,10 +44,12 @@ update options. The contract is
   answer is no. updex ships no polkit rule that skips the password.
 - **A started update finishes.** A client that leaves while the password
   question is open cancels the question. After permission the connection no
-  longer matters, and the update has 5 minutes. The limit also stops the
-  commands of the refresh.
+  longer matters, and the update has 5 minutes. updex checks the limit before
+  each step that changes something, and the limit also stops the commands of
+  the refresh.
 - **Replies have fixed error texts.** An SDK error can name paths and source
-  URLs, and every local user can call. The journal has the error itself.
+  URLs, and every local user can call. The journal has the error without the
+  URLs, because they can contain passwords.
 - **No mount namespace.** The service has only the options in
   `systemd.RefreshSandboxDirectives`. With `ProtectSystem=` or `PrivateTmp=`,
   the extensions would be merged for the service alone.
@@ -70,7 +72,7 @@ the features that updex manages.
   own. The limits are 16 connections for each user and 64 in total (the default
   of `MaxConnections=`).
 - An update that reaches its limit during the refresh can leave the activation
-  unfinished. The links are in place, so the next update or boot finishes it.
+  unfinished.
 - Callers other than root need Linux 6.5 (`SO_PEERPIDFD`) and polkit 124 (pidfd
   subjects). With older ones they are refused.
 - A root program that forwards other people's connections to the socket acts as

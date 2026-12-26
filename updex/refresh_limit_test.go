@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -73,5 +75,111 @@ func TestUpdateFeatures_NoRefreshAfterTheContextEnded(t *testing.T) {
 	}
 	if runner.RefreshCalled {
 		t.Error("the refresh started after the end of the context")
+	}
+}
+
+// endsWhen is a context whose deadline passes when the condition holds, so a
+// test can end it between two steps of an install.
+type endsWhen struct {
+	context.Context
+	ended func() bool
+}
+
+func (c endsWhen) Err() error {
+	if c.ended() {
+		return context.DeadlineExceeded
+	}
+	return c.Context.Err()
+}
+
+// TestUpdateFeatures_NothingChangesAfterTheDeadline ends the context after
+// each step of an install that would otherwise go on: a feature that is rolled
+// back from 3.0.0 to 2.0.0 gets 4.0.0.
+func TestUpdateFeatures_NothingChangesAfterTheDeadline(t *testing.T) {
+	old := map[string]string{"alpha": "2.0.0", "beta": "2.0.0"}
+	tests := []struct {
+		name  string
+		ended func(f *rollbackFixture) bool
+		// linked reports that every link had moved before the deadline.
+		linked bool
+	}{
+		{name: "before the links", ended: func(f *rollbackFixture) bool {
+			return f.staged("alpha", "4.0.0") && f.staged("beta", "4.0.0")
+		}},
+		{name: "between two links", ended: func(f *rollbackFixture) bool {
+			return f.linkTarget("alpha") == "alpha_4.0.0.raw"
+		}},
+		{name: "after the links", linked: true, ended: func(f *rollbackFixture) bool {
+			return f.linkTarget("beta") == "beta_4.0.0.raw"
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newHeldFixture(t, "alpha", "beta")
+			f.servers["alpha"].publish("4.0.0")
+			f.servers["beta"].publish("4.0.0")
+			record := f.readRecord()
+			ended := false
+			ctx := endsWhen{t.Context(), func() bool {
+				ended = ended || tt.ended(f)
+				return ended
+			}}
+
+			results, err := f.client.UpdateFeatures(ctx, UpdateFeaturesOptions{})
+			if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrSourcesUnreachable) {
+				t.Errorf("UpdateFeatures = %v, want context.DeadlineExceeded", err)
+			}
+			want := old
+			if tt.linked {
+				want = map[string]string{"alpha": "4.0.0", "beta": "4.0.0"}
+			}
+			f.wantLinks(want)
+			if got := f.stagedVersions("alpha"); !slices.Equal(got, []string{"1.0.0", "2.0.0", "3.0.0", "4.0.0"}) {
+				t.Errorf("staged = %v: the vacuum ran after the deadline", got)
+			}
+			if got := f.readRecord(); !reflect.DeepEqual(got, record) {
+				t.Errorf("rollback record = %+v, want %+v", got, record)
+			}
+			if f.runner.refreshes != 0 {
+				t.Error("the refresh ran after the deadline")
+			}
+			// A stop is not a source that does not answer.
+			for component, result := range resultsByComponent(t, results) {
+				if result.Installed != tt.linked || (result.ErrorClass != "" && result.ErrorClass != "other") {
+					t.Errorf("%s = %+v (class %q)", component, result, result.ErrorClass)
+				}
+			}
+			if entries, err := filepath.Glob(filepath.Join(f.linkDir, ".*")); err != nil || len(entries) != 0 {
+				t.Errorf("left in the link directory: %v (%v)", entries, err)
+			}
+		})
+	}
+}
+
+// TestStageTransfer_LegacySymlinkStaysAfterTheDeadline: with a cached manifest
+// no request notices the end of the context.
+func TestStageTransfer_LegacySymlinkStaysAfterTheDeadline(t *testing.T) {
+	f := newRollbackFixture(t, "alpha")
+	_, transfers, err := f.client.loadDomain("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	transfer := transfers[0]
+	transfer.Target.CurrentSymlink = "alpha.raw"
+	legacy := filepath.Join(f.targetDir, "alpha.raw")
+	if err := os.Symlink("alpha_1.0.0.raw", legacy); err != nil {
+		t.Fatal(err)
+	}
+	_, m, _, err := f.client.getAvailableVersions(t.Context(), transfer, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := f.client.stageTransfer(ctx, transfer, installTransferOptions{CachedManifest: m}); !errors.Is(err, context.Canceled) {
+		t.Errorf("stageTransfer = %v, want context.Canceled", err)
+	}
+	if _, err := os.Lstat(legacy); err != nil {
+		t.Errorf("the legacy symlink is gone: %v", err)
 	}
 }

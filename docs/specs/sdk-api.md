@@ -188,10 +188,15 @@ one warning line on stderr, never an error.
 
 `sysext.DefaultRunner.RefreshContext(ctx)` is the same with a context: at its
 end the running command gets SIGTERM, and SIGKILL after 10 seconds, no other
-command starts, and the error wraps `ctx.Err()`. `UpdateFeatures` uses it when
+command starts, and the error wraps `ctx.Err()`. It returns nil only when every
+command had succeeded. `UpdateFeatures` uses it when
 the runner is a `*sysext.DefaultRunner`. A type that embeds `DefaultRunner` keeps
 its own `Refresh`, which gets no context. With every runner, `UpdateFeatures`
-starts no refresh after its context has ended.
+starts no refresh after its context has ended. It also checks the context before
+each download, link, vacuum of a transfer and deletion of a rollback record. A
+feature whose links have only partly moved gets its old links back, and its
+error wraps `ctx.Err()`. After all of its links moved, a vacuum that is left out
+is only a warning.
 
 Other fields: if `SysextRunner` is nil it defaults to `&sysext.DefaultRunner{}`; if `SystemdManager` is nil it defaults to `systemd.NewManager()` for `/etc/systemd/system` (packaged units: `/usr/lib/systemd/system`) and the real `systemctl`; if `Progress` is nil it defaults to `reporter.NoopReporter{}`; if `HTTPClient` is nil a default `http.Client` with a 10-minute timeout, the standard 10-redirect limit, and an HTTPS-to-HTTP downgrade refusal is created via `internal/httpclient.New` — the same constructor `manifest.Fetch` and `download.Download` fall back to when their own `httpClient` parameter is nil, so the refusal is enforced consistently everywhere a caller supplies no client. HTTP-to-HTTP and HTTPS-to-HTTPS redirects remain allowed. A caller-supplied `HTTPClient` keeps its redirect policy, but updex does not use the client itself: it stores a shallow copy whose `Transport` wraps the given transport (`http.DefaultTransport` when the client has none) and keeps `Timeout`, `CheckRedirect` and `Jar`. The wrapper records, for one `UpdateFeatures` run, whether a request got an HTTP response, which the unreachable-source rule needs (see [Unreachable sources and `ErrSourcesUnreachable`](#unreachable-sources-and-errsourcesunreachable)); the caller's client is not changed. Code that replaces the client's transport after construction bypasses this tracking. `OnDownloadProgress` is called with the HTTP response content length (-1 if unknown) and must return a fresh `io.Writer` per attempt to avoid double-counting retried downloads.
 

@@ -107,9 +107,9 @@ func (r *DefaultRunner) Refresh() error {
 // error wraps ErrActivationIncomplete. A tmpfiles failure is one warning line
 // on stderr, so one bad rule cannot fail every refresh.
 //
-// The end of ctx stops the command that runs (SIGTERM, then SIGKILL after 10
-// seconds) and starts no other one. The error then wraps the one of ctx. The
-// links stay, so the next refresh or boot finishes the activation.
+// The end of ctx stops the command that runs, the version query included
+// (SIGTERM, then SIGKILL after 10 seconds), and starts no other one. The error
+// then wraps the one of ctx. It is nil only when every command had succeeded.
 func (r *DefaultRunner) RefreshContext(ctx context.Context) error {
 	version, known := r.systemdVersion(ctx)
 	noReload := !known || version >= 255
@@ -134,8 +134,13 @@ func (r *DefaultRunner) RefreshContext(ctx context.Context) error {
 		sysusersErr = fmt.Errorf("systemd-sysusers failed after refresh: %w", err)
 	}
 
-	if err := r.exec(ctx, "systemd-tmpfiles", tmpfilesArgs(known, version)...); err != nil {
-		fmt.Fprintf(r.errStream(), "warning: systemd-tmpfiles --create failed after refresh: %v\n", err)
+	tmpfilesErr := r.exec(ctx, "systemd-tmpfiles", tmpfilesArgs(known, version)...)
+	if ctxErr := ctx.Err(); ctxErr != nil && (tmpfilesErr != nil || sysusersErr != nil) {
+		// Not a failure of tmpfiles alone: the sequence was stopped.
+		return errors.Join(fmt.Errorf("activation stopped after refresh: %w", ctxErr), sysusersErr, tmpfilesErr)
+	}
+	if tmpfilesErr != nil {
+		fmt.Fprintf(r.errStream(), "warning: systemd-tmpfiles --create failed after refresh: %v\n", tmpfilesErr)
 	}
 
 	// The last refresh, only when step 1 skipped the reload.
@@ -242,9 +247,7 @@ func (r *DefaultRunner) exec(ctx context.Context, name string, args ...string) e
 	if r.run != nil {
 		return r.run(name, args...)
 	}
-	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
-	cmd.WaitDelay = stopDelay
+	cmd := command(ctx, name, args...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	err := cmd.Run()
@@ -260,7 +263,16 @@ func (r *DefaultRunner) query(ctx context.Context, name string, args ...string) 
 	if r.output != nil {
 		return r.output(name, args...)
 	}
-	return exec.CommandContext(ctx, name, args...).Output()
+	return command(ctx, name, args...).Output()
+}
+
+// command is a command that gets SIGTERM at the end of ctx, and SIGKILL after
+// stopDelay.
+func command(ctx context.Context, name string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = stopDelay
+	return cmd
 }
 
 // errStream is the writer for warning text.
