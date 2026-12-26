@@ -19,7 +19,7 @@ const listenFD = 3
 
 // newVarlinkServerCmd returns the hidden command that updex-varlink@.service
 // runs for each connection to the Varlink socket (ADR-0025). The global flags
-// have no effect on it: the update always runs with the default options.
+// have no effect on it.
 func newVarlinkServerCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:    "varlink-server",
@@ -49,7 +49,7 @@ func newVarlinkService(version string) *varlinkservice.Service {
 				ErofsDumpRunner: erofsDumpRunner,
 				Paths:           runtimePaths,
 			})
-			return client.UpdateFeatures(ctx, updex.UpdateFeaturesOptions{})
+			return client.UpdateFeatures(ctx, updex.UpdateFeaturesOptions{FailUncheckedRefresh: true})
 		},
 	}
 }

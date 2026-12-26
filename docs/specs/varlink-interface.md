@@ -53,9 +53,9 @@ names. These texts differ:
 
 A reply without an error does not always mean that the new versions run now:
 
-- The refresh can be left out for the whole system, for example because the
-  running image cannot use an extension. Each entry then says why in
-  `refresh_skipped`. When `features` is empty, only the journal says it.
+- The refresh is left out for the whole system when the running image is too old
+  for an extension. Each entry then says so in `refresh_skipped`. When
+  `features` is empty, only the journal says it.
 - `needs_image`, `not_linked` and `held_by_rollback` mark a component that keeps
   its old version.
 
@@ -64,7 +64,7 @@ A reply without an error does not always mean that the new versions run now:
 | Error | Parameters | Meaning |
 | --- | --- | --- |
 | `org.frostyard.Updex.ActivationIncomplete` | `features`, `message` | The refresh merged the extensions, but `systemd-sysusers` failed, so accounts can be missing. No component in `features` has an `error`. A restart may help; the journal has the cause. |
-| `org.frostyard.Updex.UpdateFailed` | `features`, `message` | The update failed, or a component of it did, also when the activation did not finish either. `features` has the results so far, and can be empty. |
+| `org.frostyard.Updex.UpdateFailed` | `features`, `message` | The update failed, or a component of it did, also when the activation did not finish either. Or the refresh was left out, because an extension that it may activate could not be checked. `features` has the results so far, and can be empty. |
 | `org.frostyard.Updex.OperationInProgress` | none | Another updex operation holds the lock. No extension was changed. |
 | `org.varlink.service.PermissionDenied` | none | polkit said no, the user dismissed the question, the caller could not be identified, or polkit could not be asked. The journal has the reason. |
 | `io.systemd.InteractiveAuthenticationRequired` | none | The user has to authenticate, and the call did not allow the question or no authentication agent runs for the caller. |
@@ -96,12 +96,14 @@ without the URLs, because they can contain passwords.
   the reply says how it ended: an update that needs more than 5 minutes only for
   that is not a failure.
 - After the 5 minutes, updex cannot read compressed images, because it starts no
-  `dump.erofs`. If the refresh would activate one, the refresh is left out and
-  `refresh_skipped` says so. The links stay.
+  `dump.erofs`. If the refresh would activate one, the refresh is left out, the
+  reply is `UpdateFailed` and `refresh_skipped` says why. The links stay.
 - systemd ends a service process, and the commands it runs, 30 minutes after
   its connection was made (`RuntimeMaxSec=`). This time includes the password
-  question. The client then loses its connection and gets no reply. A client
-  MUST treat that as an unknown result.
+  question.
+- When systemd stops the service, for that or another reason, the client loses
+  its connection and gets no reply. A client MUST treat that as an unknown
+  result.
 - A client has 30 seconds to send a complete message, counted from the start of
   the connection or from the last reply, and 30 seconds to take a reply. Then
   the service closes the connection. The password question and the update do not

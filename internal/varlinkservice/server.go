@@ -97,25 +97,28 @@ type updateReply struct {
 	Message  string                       `json:"message,omitempty"`
 }
 
-// Serve answers calls until the client closes the connection or ctx ends. It
+// Serve answers calls until the client closes the connection or ctx ends. At
+// the end of ctx the client loses its connection and gets no reply. Serve
 // gives up on a client that does not send a complete call, or does not take
 // its reply, within messageTimeout.
 func (s *Service) Serve(ctx context.Context, conn *net.UnixConn) error {
-	// Only a pending read is interrupted: a started update gets ctx itself.
-	stop := context.AfterFunc(ctx, func() { _ = conn.SetReadDeadline(time.Now()) })
-	defer stop()
-
 	gone, err := watchHangup(conn)
 	if err != nil {
 		return err
 	}
+	// systemd stops the service. The connection ends now, also when the update
+	// waits for a command that hangs. A Close would not reach the client,
+	// because watchHangup has a second descriptor.
+	hangUp := func() {
+		_ = conn.CloseRead()
+		_ = conn.CloseWrite()
+	}
+	stop := context.AfterFunc(ctx, hangUp)
+	defer stop()
 	limit := cmp.Or(s.messageLimit, messageTimeout)
 	requests := bufio.NewReaderSize(conn, maxMessage)
 	for {
 		_ = conn.SetReadDeadline(time.Now().Add(limit))
-		if ctx.Err() != nil { // the line above may have undone the interruption
-			return nil
-		}
 		request, err := requests.ReadSlice(0)
 		switch {
 		case ctx.Err() != nil:
@@ -136,6 +139,12 @@ func (s *Service) Serve(ctx context.Context, conn *net.UnixConn) error {
 		}
 		answer := s.dispatch(ctx, conn, gone, c)
 		if answer == nil {
+			return nil
+		}
+		if ctx.Err() != nil {
+			// What the update reports now is the work of the stop.
+			s.Log.Printf("The service was stopped; the client gets no reply")
+			hangUp() // the AfterFunc may not have run yet
 			return nil
 		}
 		if c.Oneway {
@@ -233,7 +242,7 @@ func (s *Service) updateFeatures(ctx context.Context, conn *net.UnixConn, gone <
 	err := s.permit(ctx, conn, gone, interactive)
 	// The client can leave while its permission arrives. Ask the socket: the
 	// watcher that closes gone can be late.
-	if hungUp(conn) {
+	if ctx.Err() == nil && hungUp(conn) {
 		s.Log.Printf("The client left before the update started; nothing was changed")
 		return nil
 	}

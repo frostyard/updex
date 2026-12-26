@@ -775,6 +775,12 @@ func (c *Client) disableFeature(ctx context.Context, name string, opts DisableFe
 // component does not hide it. Callers can test for it with errors.Is.
 var ErrRefreshFailed = errors.New("sysext refresh failed")
 
+// ErrRefreshUnchecked reports that UpdateFeatures skipped the refresh because it
+// could not check a sysext that the refresh may activate. It is returned only
+// with UpdateFeaturesOptions.FailUncheckedRefresh. Callers can test for it with
+// errors.Is.
+var ErrRefreshUnchecked = errors.New("sysext refresh skipped")
+
 // UpdateFeatures downloads and installs new versions for all enabled features.
 //
 // A feature's transfers link together: UpdateFeatures downloads every
@@ -1190,6 +1196,7 @@ func (c *Client) updateFeatures(ctx context.Context, opts UpdateFeaturesOptions,
 	// boots next: a link that only the next boot can run must not be
 	// activated now, so the refresh is skipped and the links stay.
 	refreshSkipped := ""
+	var uncheckedErr error
 	if !opts.NoRefresh {
 		pendingLinks, hostErr := c.pendingActivationLinksHost(transfers, ownTransfers)
 		pending := activationsOf(pendingLinks)
@@ -1204,6 +1211,9 @@ func (c *Client) updateFeatures(ctx context.Context, opts UpdateFeaturesOptions,
 			c.warnPendingActivations(pending, opts.DryRun)
 			if blocker := c.refreshGateFor(ctx, ownTransfers, pendingLinks, &runningImage{}); blocker != nil {
 				refreshSkipped = blocker.skipped()
+				if opts.FailUncheckedRefresh && blocker.err != nil {
+					uncheckedErr = fmt.Errorf("%w: %s", ErrRefreshUnchecked, blocker.reason())
+				}
 			}
 		}
 		if refreshSkipped != "" {
@@ -1250,8 +1260,11 @@ func (c *Client) updateFeatures(ctx context.Context, opts UpdateFeaturesOptions,
 		}
 		errs := []error{head}
 		errs = append(errs, transferErrs...)
-		errs = append(errs, refreshErr)
+		errs = append(errs, refreshErr, uncheckedErr)
 		return allResults, errors.Join(errs...)
+	}
+	if uncheckedErr != nil {
+		return allResults, uncheckedErr
 	}
 	return allResults, refreshErr
 }

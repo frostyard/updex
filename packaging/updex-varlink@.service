@@ -11,6 +11,10 @@ Documentation=https://github.com/frostyard/updex/blob/main/docs/specs/varlink-in
 
 [Service]
 ExecStart=-/usr/bin/updex varlink-server
+# A stop signals only the service, not the command that it runs. Otherwise the
+# command could end first, and the client would get a reply about an update that
+# systemd has broken off.
+KillMode=mixed
 # The last resort against a command that hangs. It counts from the start of the
 # connection, the password question included. An update has its own, shorter
 # limit for downloads.

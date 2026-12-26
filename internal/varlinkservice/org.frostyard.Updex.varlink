@@ -80,7 +80,7 @@ error ActivationIncomplete (
 
 # The update failed. message is a fixed text for people, and the system log has
 # the details. features says what happened to each feature, and is empty
-# when the update failed before it reached one.
+# when the update failed before it reached one or when nothing is enabled.
 error UpdateFailed (
   features: []FeatureUpdate,
   message: string

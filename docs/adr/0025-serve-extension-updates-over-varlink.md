@@ -23,7 +23,8 @@ lists and checks; it does not install.
 
 updex serves the Varlink interface `org.frostyard.Updex` with one method,
 `UpdateFeatures`. It does what `UpdateFeatures` in the SDK does with its
-default options, the refresh included. It takes no feature names, paths or
+default options, the refresh included, but it fails when it cannot decide
+whether to refresh. It takes no feature names, paths or
 update options. The contract is
 [specs/varlink-interface.md](../specs/varlink-interface.md).
 

@@ -236,6 +236,11 @@ func TestUpdateReplies(t *testing.T) {
 			wantParameters: `{"features":[],"message":"` + textFailed + `"}`,
 		},
 		{
+			name: "refresh needed but not decided", err: fmt.Errorf("%w: cannot check docker", updex.ErrRefreshUnchecked),
+			wantError:      "org.frostyard.Updex.UpdateFailed",
+			wantParameters: `{"features":[],"message":"` + textRefreshUnchecked + `"}`,
+		},
+		{
 			name: "another operation runs", err: fmt.Errorf("%w (lock file /run/updex/lock)", updex.ErrBusy),
 			wantError: "org.frostyard.Updex.OperationInProgress", wantParameters: `{}`,
 		},
@@ -606,6 +611,27 @@ func TestStopEndsAnIdleServiceAndAnOpenQuestion(t *testing.T) {
 			t.Errorf("Serve = %v", err)
 		}
 	})
+}
+
+// TestStopOfARunningUpdateGivesNoReply: the stop also ends the downloads, so
+// the update returns, and the service must not answer with that result.
+func TestStopOfARunningUpdateGivesNoReply(t *testing.T) {
+	ctx, stop := context.WithCancel(t.Context())
+	c := serve(t, ctx, &Service{authorize: allow, Update: func(ctx context.Context) ([]updex.UpdateFeaturesResult, error) {
+		stop()
+		return nil, ctx.Err()
+	}})
+	c.send(updateCall)
+	if err := c.wait(); err != nil {
+		t.Errorf("Serve = %v", err)
+	}
+	_ = c.conn.SetReadDeadline(time.Now().Add(waitLimit))
+	if reply, err := io.ReadAll(c.in); err != nil || len(reply) > 0 {
+		t.Errorf("the client got %q (%v), want only the end of the connection", reply, err)
+	}
+	if journal := c.log.String(); !strings.Contains(journal, "The service was stopped") {
+		t.Errorf("journal:\n%s", journal)
+	}
 }
 
 func TestInvalidCalls(t *testing.T) {

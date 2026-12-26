@@ -1469,7 +1469,8 @@ command `updex varlink-server`:
    and `SO_PEERPIDFD`, and `askPolkit` calls `CheckAuthorization` on the system
    bus. `watchHangup` cancels the open question when the client leaves,
    and `hungUp` asks the socket again just before the update starts.
-3. The update is `Client.UpdateFeatures` with zero options, under the normal
+3. The update is `Client.UpdateFeatures` with only
+   `FailUncheckedRefresh` set, under the normal
    [operation lock](#operation-lock). Its context ends after 5 minutes. That
    stops the requests to the sources and the commands that check an image, so
    a refresh that needs such a check is then left out. The SDK moves links and
@@ -1480,7 +1481,11 @@ command `updex varlink-server`:
    the journal.
 
 `RuntimeMaxSec=30min` in the unit is the last resort against a command that
-hangs: systemd then ends the process and its commands.
+hangs. At each stop the process gets a SIGTERM and `Serve` ends the connection
+without a reply. The process exits when the running command has ended. If the
+command does not end, systemd kills both after the stop timeout. With
+`KillMode=mixed` the command does not get the SIGTERM. Otherwise it could end
+before the process knows of the stop, and the client would get a reply.
 
 The units and the policy are files in `packaging/`. They do not come from
 `updex units`, and `updex daemon` does not touch them.

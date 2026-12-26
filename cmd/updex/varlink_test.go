@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/frostyard/clix"
+	"github.com/frostyard/updex/v2/internal/testutil"
 	"github.com/frostyard/updex/v2/sysext"
 	"github.com/frostyard/updex/v2/updex"
 	"golang.org/x/sys/unix"
@@ -214,5 +215,59 @@ func TestVarlinkUpdateWritesNoSourceURL(t *testing.T) {
 	}
 	if written := journal.String(); strings.Contains(written, "secret") || !strings.Contains(written, "[URL removed]") {
 		t.Errorf("journal:\n%s", written)
+	}
+}
+
+// TestVarlinkUpdateNeedsADecisionAboutTheRefresh: a linked image that waits for
+// a refresh belongs to a feature that is off, so the results are empty and
+// cannot say that no refresh ran. An image that updex cannot read is an error;
+// one that only waits for a newer base image is not.
+func TestVarlinkUpdateNeedsADecisionAboutTheRefresh(t *testing.T) {
+	unreadable := make([]byte, 4096)
+	copy(unreadable[1024:], []byte{0xE2, 0xE1, 0xF5, 0xE0}) // EROFS, and nothing else
+	for name, test := range map[string]struct {
+		image []byte
+		want  error
+	}{
+		"unreadable": {unreadable, updex.ErrRefreshUnchecked},
+		"held":       {testutil.SysextImage(t, "beta", "ID=_any\nSYSEXT_ID=beta\nUPDEX_MIN_IMAGE_VERSION=20270101000000\n"), nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newStatusHost(t)
+			h.feature(t, "beta", false, "2.0.0", "1.0.0", "2.0.0")
+			h.merge(t, map[string]string{"beta": "1.0.0"})
+			if err := os.WriteFile(filepath.Join(h.targetDir, "beta_2.0.0.raw"), test.image, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			osRelease := filepath.Join(t.TempDir(), "os-release")
+			if err := os.WriteFile(osRelease, []byte("ID=snow\nIMAGE_VERSION=20261001000000\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			root := t.TempDir()
+			if err := os.Symlink(h.configDir, filepath.Join(root, "sysupdate.d")); err != nil {
+				t.Fatal(err)
+			}
+			setRuntimePaths(t, updex.RuntimePaths{
+				DefinitionRoots:   []string{root},
+				OSReleasePaths:    []string{osRelease},
+				SysextLinkDir:     h.linkDir,
+				SysextHierarchies: []string{h.hierarchy},
+				RunExtensionsDir:  filepath.Join(t.TempDir(), "run-extensions"),
+				RollbackDir:       h.rollbackDir,
+				LockPath:          filepath.Join(t.TempDir(), "lock"),
+			})
+			runner := &sysext.MockRunner{}
+			oldRunner := sysextRunner
+			sysextRunner = runner
+			t.Cleanup(func() { sysextRunner = oldRunner })
+
+			results, err := newVarlinkService("test").Update(t.Context())
+			if len(results) != 0 || !errors.Is(err, test.want) {
+				t.Errorf("Update = %+v, %v, want %v", results, err, test.want)
+			}
+			if runner.RefreshCalled {
+				t.Error("the refresh ran")
+			}
+		})
 	}
 }

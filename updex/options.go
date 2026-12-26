@@ -56,6 +56,13 @@ type UpdateFeaturesOptions struct {
 	// refresh (UpdateFeaturesResult.RefreshSkipped). It cannot be combined
 	// with Features or NoRefresh (ADR-0021).
 	SuiteSwitchOnly bool
+
+	// FailUncheckedRefresh makes UpdateFeatures return ErrRefreshUnchecked
+	// when it skips the refresh because it could not check a sysext that the
+	// refresh may activate. Without it, only
+	// UpdateFeaturesResult.RefreshSkipped says so, and a run with no results
+	// does not. A sysext that needs a newer image is not an error.
+	FailUncheckedRefresh bool
 }
 
 // CheckFeaturesOptions configures the CheckFeatures operation.

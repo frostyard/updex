@@ -155,7 +155,7 @@ func (h *limitHost) update() (errorName string, reply updateReply) {
 	var ended error
 	c := serve(h.t, h.t.Context(), &Service{authorize: allow, updateLimit: testLimit, Update: func(ctx context.Context) ([]updex.UpdateFeaturesResult, error) {
 		defer func() { ended = ctx.Err() }()
-		return h.client().UpdateFeatures(ctx, updex.UpdateFeaturesOptions{})
+		return h.client().UpdateFeatures(ctx, updex.UpdateFeaturesOptions{FailUncheckedRefresh: true})
 	}})
 	c.send(updateCall)
 	errorName, parameters := c.receive()

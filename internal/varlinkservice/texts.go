@@ -19,13 +19,14 @@ import (
 const (
 	seeLog = " The system log has the details."
 
-	textTimeLimit     = "One or more components could not be updated, because the update took longer than 5 minutes. You can start it again." + seeLog
-	textUnreachable   = "No source of the extensions could be reached." + seeLog
-	textComponents    = "One or more components could not be updated." + seeLog
-	textBoth          = "One or more components could not be updated, and the activation of the others did not finish." + seeLog
-	textRefreshFailed = "One or more components could not be updated, and the refresh of the extensions failed." + seeLog
-	textActivation    = "The extensions were merged, but their activation did not finish. A restart may finish it." + seeLog
-	textFailed        = "The update did not finish." + seeLog
+	textTimeLimit        = "One or more components could not be updated, because the update took longer than 5 minutes. You can start it again." + seeLog
+	textUnreachable      = "No source of the extensions could be reached." + seeLog
+	textComponents       = "One or more components could not be updated." + seeLog
+	textBoth             = "One or more components could not be updated, and the activation of the others did not finish." + seeLog
+	textRefreshFailed    = "One or more components could not be updated, and the refresh of the extensions failed." + seeLog
+	textRefreshUnchecked = "The extensions were not refreshed, because one of them could not be checked. New versions may not be active." + seeLog
+	textActivation       = "The extensions were merged, but their activation did not finish. A restart may finish it." + seeLog
+	textFailed           = "The update did not finish." + seeLog
 
 	textRefreshSkipped = "refresh skipped: an extension could not be checked"
 )
@@ -134,6 +135,8 @@ func failure(results []updex.UpdateFeaturesResult, err, limit error) (name, mess
 		return errUpdateFailed, textComponents
 	case incomplete:
 		return errActivationIncomplete, textActivation
+	case errors.Is(err, updex.ErrRefreshUnchecked):
+		return errUpdateFailed, textRefreshUnchecked
 	}
 	return errUpdateFailed, textFailed
 }
