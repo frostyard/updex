@@ -461,6 +461,35 @@ func TestUpdateFeatures_MinImageVersion_RelinkPathChecksAgain(t *testing.T) {
 	}
 }
 
+func TestUpdateFeatures_MinImageVersion_DownloadOnlyBase(t *testing.T) {
+	const minVersion = "20261101000000"
+	bootc := &fakeBootc{out: `{"status":{"staged":{"image":{"version":"` + minVersion + `"},"downloadOnly":true}}}`}
+	h := newMinImageHost(t, bootc, osRelease20261001,
+		minComp{name: "tool", feature: "toolfeature", versions: map[string][]byte{newVersion: sysextImage(t, "tool", minVersion)}})
+	h.preinstall("tool", oldVersion, true)
+
+	results, err := h.update(UpdateFeaturesOptions{NoRefresh: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := results["tool"]
+	if r.NeedsImage != "needs image >= "+minVersion || !r.Downloaded || r.Installed || h.linked("tool") != oldVersion || !h.staged("tool", newVersion) {
+		t.Fatalf("download-only base: %+v, linked %q; want the new sysext staged but the old link kept", r, h.linked("tool"))
+	}
+
+	// bootc now reports that the same deployment can boot; no reboot or
+	// change to the running os-release is needed for the link to be safe.
+	bootc.out = `{"status":{"staged":{"image":{"version":"` + minVersion + `"},"downloadOnly":false}}}`
+	results, err = h.update(UpdateFeaturesOptions{NoRefresh: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r = results["tool"]
+	if r.NeedsImage != "" || r.Downloaded || !r.Installed || h.linked("tool") != newVersion {
+		t.Fatalf("base ready to boot: %+v, linked %q; want the staged sysext linked without downloading again", r, h.linked("tool"))
+	}
+}
+
 func mustUpdate(t *testing.T, h *minImageHost) map[string]UpdateResult {
 	t.Helper()
 	results, err := h.update(UpdateFeaturesOptions{})

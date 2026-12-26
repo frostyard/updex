@@ -51,7 +51,7 @@ func TestNextBootImageVersion(t *testing.T) {
 	noVersion := writeOSRelease(t, "ID=snow\n")
 	missing := filepath.Join(t.TempDir(), "missing")
 	const stagedJSON = `{"apiVersion":"org.containers.bootc/v1","kind":"BootcHost","spec":{},
-	  "status":{"staged":{"image":{"image":{"image":"ghcr.io/frostyard/snow:latest","transport":"registry"},"version":"20261022021319","imageDigest":"sha256:aa"},"incompatible":false},
+	  "status":{"staged":{"image":{"image":{"image":"ghcr.io/frostyard/snow:latest","transport":"registry"},"version":"20261022021319","imageDigest":"sha256:aa"},"incompatible":false,"downloadOnly":false},
 	  "booted":{"image":{"image":{"image":"ghcr.io/frostyard/snow:latest"},"version":"20261001000000"}},"rollback":null,"type":"bootcHost"}}`
 
 	notFound := fmt.Errorf("bootc: %w", exec.ErrNotFound)
@@ -64,6 +64,9 @@ func TestNextBootImageVersion(t *testing.T) {
 		wantErr    string
 	}{
 		{name: "staged is newer than booted", runner: &fakeBootc{out: stagedJSON}, paths: []string{booted}, wantVer: "20261022021319", wantSource: SourceStaged},
+		{name: "download-only stage uses booted os-release", runner: &fakeBootc{out: `{"status":{"staged":{"image":{"version":"20261022021319"},"downloadOnly":true},"booted":{"image":{"version":null}}}}`}, paths: []string{booted}, wantVer: "20261001000000", wantSource: SourceBootedOSRelease},
+		{name: "download-only stage needs no version", runner: &fakeBootc{out: `{"status":{"staged":{"image":{"version":null},"downloadOnly":true}}}`}, paths: []string{booted}, wantVer: "20261001000000", wantSource: SourceBootedOSRelease},
+		{name: "download-only flag of the wrong type fails closed", runner: &fakeBootc{out: `{"status":{"staged":{"image":{"version":"20261022021319"},"downloadOnly":"true"}}}`}, paths: []string{booted}, wantErr: "parse bootc status output"},
 		{name: "no staged deployment", runner: &fakeBootc{out: `{"status":{"staged":null,"booted":{"image":{"version":"20261001000000"}}}}`}, paths: []string{booted}, wantVer: "20261001000000", wantSource: SourceBootedOSRelease},
 		{name: "queued rollback older than booted wins", runner: &fakeBootc{out: rollbackQueuedJSON("20260901000000", "", true)}, paths: []string{booted}, wantVer: "20260901000000", wantSource: SourceRollback},
 		{name: "queued rollback wins over a staged deployment", runner: &fakeBootc{out: rollbackQueuedJSON("20260901000000", "20270101000000", true)}, paths: []string{booted}, wantVer: "20260901000000", wantSource: SourceRollback},
