@@ -187,18 +187,6 @@ func TestDefaultBootcRunnerProcess(t *testing.T) {
 			t.Errorf("error = %v", err)
 		}
 	})
-	t.Run("context stops a command whose child keeps the output open", func(t *testing.T) {
-		fakeBootcBinary(t, "sleep 20\n:")
-		ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
-		defer cancel()
-		start := time.Now()
-		if _, err := (DefaultBootcRunner{}).Status(ctx); err == nil {
-			t.Error("no error after the context ended")
-		}
-		if took := time.Since(start); took > 10*time.Second {
-			t.Errorf("Status took %v after the context ended", took)
-		}
-	})
 	t.Run("context stops a slow command", func(t *testing.T) {
 		fakeBootcBinary(t, "exec sleep 30")
 		ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)

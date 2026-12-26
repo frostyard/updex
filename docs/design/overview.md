@@ -892,7 +892,7 @@ sandbox blocks shows as the component's `Error` (fail closed).
 
 ADR-0016. SDK code builds `sysext.VacuumPaths` with `Client.vacuumPaths()`,
 from the client's captured `sysextLinkDir` and `sysextHierarchies`, and never
-calls the compatibility wrappers. After a feature's links succeeded, `sysext.VacuumWithContext` (which also
+calls the compatibility wrappers. After a feature's links succeeded, `sysext.VacuumWithReport` (which also
 reports the other-suite images) keeps, for
 each transfer: the version that the sysext link `<SysextLinkDir>/<link name>`
 names (`LinkedVersionAt`); the version merged now, read from the hierarchy
@@ -1469,15 +1469,18 @@ command `updex varlink-server`:
    and `SO_PEERPIDFD`, and `askPolkit` calls `CheckAuthorization` on the system
    bus. `watchHangup` cancels the open question when the client leaves,
    and `hungUp` asks the socket again just before the update starts.
-3. The update is `Client.UpdateFeatures` with zero options and a limit of
-   5 minutes, under the normal [operation lock](#operation-lock). The limit
-   reaches downloads, decompression and, through
-   `sysext.DefaultRunner.RefreshContext`, the commands of the refresh, and
-   `stopped` (`updex/install.go`) asks it right before each change on disk,
-   after each failed step and at the end of the run. The error is mapped to a
-   Varlink error, and the results go with it, with the fixed texts of `internal/varlinkservice/texts.go` in place
-   of SDK errors. `redact` and `NewReporter` there remove the source URLs from
-   what the service writes to the journal.
+3. The update is `Client.UpdateFeatures` with zero options, under the normal
+   [operation lock](#operation-lock). Its context ends after 5 minutes. That
+   stops the requests to the sources and the commands that check an image, so
+   a refresh that needs such a check is then left out. The SDK moves links and
+   refreshes without the context, so those run to their end. The error is
+   mapped to a Varlink error, and the results go with it, with the fixed texts
+   of `internal/varlinkservice/texts.go` in place of SDK errors. `redact` and
+   `NewReporter` there remove the source URLs from what the service writes to
+   the journal.
+
+`RuntimeMaxSec=30min` in the unit is the last resort against a command that
+hangs: systemd then ends the process and its commands.
 
 The units and the policy are files in `packaging/`. They do not come from
 `updex units`, and `updex daemon` does not touch them.

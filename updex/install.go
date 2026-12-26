@@ -91,9 +91,6 @@ func (c *Client) stageTransfer(ctx context.Context, transfer *config.Transfer, o
 	if err != nil {
 		return fail(fmt.Errorf("failed to inspect installed versions: %w", err))
 	}
-	if err := stopped(ctx); err != nil {
-		return fail(err)
-	}
 	if !opts.DryRun && transfer.Target.CurrentSymlink != "" {
 		if err := sysext.RemoveLegacyCurrentSymlinkAt(transfer, c.paths.sysextLinkDir); err != nil {
 			c.warn("failed to remove legacy symlink for %s: %v", transfer.Component, err)
@@ -294,9 +291,6 @@ type installFeatureOptions struct {
 //     nothing. The check covers the relink path, because an image that was
 //     blocked earlier stays staged and the next run reaches it there.
 //   - The vacuum runs only after every link succeeded.
-//   - Once ctx has ended, no further step starts: no download, link, vacuum
-//     or deletion of a rollback record. Links that this call already moved are
-//     put back unless all of them moved.
 //
 // The result has one entry per transfer, in order. A dry run stages and
 // links nothing; it checks the images that are already staged and would be
@@ -365,7 +359,7 @@ func (c *Client) installTransfers(ctx context.Context, feature string, transfers
 			// The versions that decide whether the record still holds
 			// cannot be read: link nothing, as for an unreadable record.
 			for i := range results {
-				results[i].err = fmt.Errorf("not linking feature %s: %w", feature, orStopped(ctx, err))
+				results[i].err = fmt.Errorf("not linking feature %s: %w", feature, err)
 			}
 			return results
 		}
@@ -392,7 +386,7 @@ func (c *Client) installTransfers(ctx context.Context, feature string, transfers
 		results[i].outcome = st.outcome
 		results[i].attempted = st.attempted
 		if err != nil {
-			results[i].err = orStopped(ctx, err)
+			results[i].err = err
 			failed = true
 		}
 	}
@@ -432,7 +426,7 @@ func (c *Client) installTransfers(ctx context.Context, feature string, transfers
 	}
 
 	// Link step: all or none.
-	if err := c.linkStaged(ctx, feature, transfers, staged, results); err != nil {
+	if err := c.linkStaged(feature, transfers, staged, results); err != nil {
 		return results
 	}
 	for i := range results {
@@ -445,7 +439,7 @@ func (c *Client) installTransfers(ctx context.Context, feature string, transfers
 		for i, transfer := range transfers {
 			// A ProtectVersion= with an empty specifier fails the vacuum in
 			// sysext (nothing is removed); the error is reported below.
-			report, err := sysext.VacuumWithContext(ctx, transfer, vacuumPaths[i])
+			report, err := sysext.VacuumWithReport(transfer, vacuumPaths[i])
 			for _, name := range report.OtherSuiteRemoved {
 				c.msg("Removed other-suite image %s of %s", name, transfer.Component)
 			}
@@ -457,39 +451,9 @@ func (c *Client) installTransfers(ctx context.Context, feature string, transfers
 
 	// A newer version than the one rejected is linked for every component of
 	// the feature's own record: that rollback is over.
-	c.deleteFinishedRollbackRecords(ctx, feature, transfers, opts.Domain, holds)
+	c.deleteFinishedRollbackRecords(feature, transfers, opts.Domain, holds)
 
 	return results
-}
-
-// errStopped marks an error whose cause is the end of the run's own context,
-// not a source, an image or this host (see classifyError).
-var errStopped = errors.New("the operation was stopped")
-
-// stopped returns an error that wraps errStopped and ctx.Err() when ctx has
-// ended. It is the only place that decides that a run was stopped:
-//
-//   - a step that changes something on disk asks it last, after everything
-//     that can take time;
-//   - orStopped asks it about the error of a step that can take time;
-//   - updateFeatures asks it about the refresh check and at the end of the
-//     run.
-func stopped(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("%w: %w", errStopped, err)
-	}
-	return nil
-}
-
-// orStopped returns err, the error of a step that takes ctx, marked as a stop
-// when ctx has ended: a request or a command that the context ended fails with
-// a timeout or a signal, which looks like a fault of the source or the image.
-func orStopped(ctx context.Context, err error) error {
-	stop := stopped(ctx)
-	if err == nil || stop == nil || errors.Is(err, errStopped) {
-		return err
-	}
-	return fmt.Errorf("%w: %w", stop, err)
 }
 
 // holdFeature reports that the feature's own rollback record holds it, so
@@ -722,9 +686,7 @@ func (c *Client) linkAllOrNone(transfers []*config.Transfer, link func(i int, t 
 // any link moves: a regular file at a link path is backed up as a hard link
 // and any other entry is refused. So a refused feature keeps every link (and
 // every regular file) exactly as it was.
-//
-// The end of ctx before a link moves is a failure of that link.
-func (c *Client) linkStaged(ctx context.Context, feature string, transfers []*config.Transfer, staged []stagedTransfer, results []transferInstall) error {
+func (c *Client) linkStaged(feature string, transfers []*config.Transfer, staged []stagedTransfer, results []transferInstall) error {
 	var idx []int
 	var todo []*config.Transfer
 	for i, transfer := range transfers {
@@ -734,18 +696,7 @@ func (c *Client) linkStaged(ctx context.Context, feature string, transfers []*co
 		}
 	}
 
-	if len(todo) > 0 {
-		// Before the snapshots, which can write backups.
-		if err := stopped(ctx); err != nil {
-			results[idx[0]].err = err
-			c.markNotLinked(feature, results)
-			return err
-		}
-	}
 	failed, restoreFailed, err := c.linkAllOrNone(todo, func(_ int, transfer *config.Transfer) error {
-		if err := stopped(ctx); err != nil {
-			return err
-		}
 		return c.linkToSysext(transfer)
 	})
 	if err != nil {

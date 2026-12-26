@@ -1,7 +1,6 @@
 package sysext
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -556,14 +555,14 @@ func PlanVacuumAfterInstallAt(t *config.Transfer, activeVersion, defaultDir stri
 // dry run can plan for a download. An empty activeVersion reads the legacy
 // CurrentSymlink instead.
 func PlanVacuumWith(t *config.Transfer, activeVersion string, p VacuumPaths) (removed []string, kept []string, err error) {
-	r, err := planVacuum(context.Background(), t, activeVersion, false, p)
+	r, err := planVacuum(t, activeVersion, false, p)
 	return r.Removed, r.Kept, err
 }
 
 // PlanVacuumWithReport is PlanVacuumWith that also reports the images of
 // other suites that VacuumWith would remove and keep.
 func PlanVacuumWithReport(t *config.Transfer, activeVersion string, p VacuumPaths) (VacuumReport, error) {
-	return planVacuum(context.Background(), t, activeVersion, false, p)
+	return planVacuum(t, activeVersion, false, p)
 }
 
 // Vacuum removes old versions according to InstancesMax
@@ -618,21 +617,14 @@ func vacuumWithDetailsAt(t *config.Transfer, defaultDir string) (removed []strin
 // metadata, it returns an error and deletes nothing. A dangling link protects
 // nothing, because it names no image.
 func VacuumWith(t *config.Transfer, p VacuumPaths) (removed []string, kept []string, err error) {
-	r, err := planVacuum(context.Background(), t, "", true, p)
+	r, err := planVacuum(t, "", true, p)
 	return r.Removed, r.Kept, err
 }
 
 // VacuumWithReport is VacuumWith that also reports the images of other suites
 // that it removed and kept.
 func VacuumWithReport(t *config.Transfer, p VacuumPaths) (VacuumReport, error) {
-	return VacuumWithContext(context.Background(), t, p)
-}
-
-// VacuumWithContext is VacuumWithReport that removes no further image once ctx
-// has ended. The error then wraps ctx.Err(), and the report has what was
-// removed before.
-func VacuumWithContext(ctx context.Context, t *config.Transfer, p VacuumPaths) (VacuumReport, error) {
-	return planVacuum(ctx, t, "", true, p)
+	return planVacuum(t, "", true, p)
 }
 
 // protectedVersions returns the linked and explicitly protected versions.
@@ -812,7 +804,7 @@ func protectVersionGuard(t *config.Transfer) error {
 	return fmt.Errorf("%w; %w", t.ProtectVersionError, ErrProtectVersionEmptySpecifier)
 }
 
-func planVacuum(ctx context.Context, t *config.Transfer, activeVersionOverride string, remove bool, p VacuumPaths) (report VacuumReport, err error) {
+func planVacuum(t *config.Transfer, activeVersionOverride string, remove bool, p VacuumPaths) (report VacuumReport, err error) {
 	// Every vacuum and vacuum plan passes here: refuse before any directory
 	// is read for deletion.
 	if err := protectVersionGuard(t); err != nil {
@@ -893,7 +885,7 @@ func planVacuum(ctx context.Context, t *config.Transfer, activeVersionOverride s
 		report.OtherSuiteKept = append(report.OtherSuiteKept, f.filename)
 	}
 
-	removed, kept, err := vacuumCurrentSuite(ctx, t, installed, activeVersionOverride, merged.versions, backingMatch, remove, targetDir, patterns)
+	removed, kept, err := vacuumCurrentSuite(t, installed, activeVersionOverride, merged.versions, backingMatch, remove, targetDir, patterns)
 	report.Removed, report.Kept = removed, kept
 	if err != nil {
 		return report, err
@@ -901,7 +893,7 @@ func planVacuum(ctx context.Context, t *config.Transfer, activeVersionOverride s
 
 	for _, f := range removeOthers {
 		if remove {
-			if err := removeImage(ctx, filepath.Join(targetDir, f.filename)); err != nil {
+			if err := os.Remove(filepath.Join(targetDir, f.filename)); err != nil {
 				return report, fmt.Errorf("failed to remove %s: %w", f.filename, err)
 			}
 		}
@@ -911,17 +903,9 @@ func planVacuum(ctx context.Context, t *config.Transfer, activeVersionOverride s
 	return report, nil
 }
 
-// removeImage deletes one image, unless ctx has ended.
-func removeImage(ctx context.Context, path string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	return os.Remove(path)
-}
-
 // vacuumCurrentSuite applies the retention rule to the images of the running
 // suite (installed) and removes the ones it does not keep when remove is set.
-func vacuumCurrentSuite(ctx context.Context, t *config.Transfer, installed []versionFile, activeVersionOverride string, protected map[string]bool, backingMatch func(string) bool, remove bool, targetDir string, patterns []*version.Pattern) (removed []string, kept []string, err error) {
+func vacuumCurrentSuite(t *config.Transfer, installed []versionFile, activeVersionOverride string, protected map[string]bool, backingMatch func(string) bool, remove bool, targetDir string, patterns []*version.Pattern) (removed []string, kept []string, err error) {
 	if len(installed) == 0 {
 		return nil, nil, nil
 	}
@@ -975,7 +959,7 @@ func vacuumCurrentSuite(ctx context.Context, t *config.Transfer, installed []ver
 
 		// Remove old version
 		if remove {
-			if err := removeImage(ctx, fullPath); err != nil {
+			if err := os.Remove(fullPath); err != nil {
 				return removed, kept, fmt.Errorf("failed to remove %s: %w", vf.filename, err)
 			}
 		}

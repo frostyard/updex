@@ -3,7 +3,6 @@ package download
 import (
 	"bytes"
 	"compress/gzip"
-	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -464,7 +463,7 @@ func TestCopyFileCopiesContentAndMode(t *testing.T) {
 	}
 	dstPath := filepath.Join(t.TempDir(), "target.raw")
 
-	if err := copyFile(t.Context(), srcPath, dstPath, 0750); err != nil {
+	if err := copyFile(srcPath, dstPath, 0750); err != nil {
 		t.Fatalf("copyFile() error = %v", err)
 	}
 	got, err := os.ReadFile(dstPath)
@@ -505,7 +504,7 @@ func TestCopyFileCloseFailurePreservesTarget(t *testing.T) {
 		return closeErr
 	}
 
-	err := copyFile(t.Context(), srcPath, dstPath, 0644)
+	err := copyFile(srcPath, dstPath, 0644)
 	if !errors.Is(err, closeErr) {
 		t.Fatalf("copyFile() error = %v, want it to wrap %v", err, closeErr)
 	}
@@ -766,49 +765,4 @@ func TestDownloadCreatesTargetDirectoryWithDocumentedMode(t *testing.T) {
 			}
 		})
 	}
-}
-
-// TestDownloadWritesNoTargetAfterTheContextEnded ends the context in the last
-// step before each rename, when nothing else would notice it.
-func TestDownloadWritesNoTargetAfterTheContextEnded(t *testing.T) {
-	content := []byte("image")
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(content) }))
-	defer server.Close()
-	realSync, realClose := syncFile, closeCopyFile
-	t.Cleanup(func() { syncFile, closeCopyFile = realSync, realClose })
-
-	empty := func(t *testing.T, dir string, err error) {
-		t.Helper()
-		if !errors.Is(err, context.Canceled) {
-			t.Errorf("error = %v, want context.Canceled", err)
-		}
-		if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
-			t.Errorf("target directory = %v (%v), want it empty", entries, err)
-		}
-	}
-	t.Run("before the start", func(t *testing.T) {
-		ctx, cancel := context.WithCancel(t.Context())
-		cancel()
-		dir := t.TempDir()
-		empty(t, dir, Download(ctx, server.Client(), server.URL+"/a.raw", filepath.Join(dir, "sub", "a.raw"), hashString(content), 0o644, nil))
-	})
-	t.Run("rename", func(t *testing.T) {
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		syncFile = func(f *os.File) error { cancel(); return realSync(f) }
-		defer func() { syncFile = realSync }()
-		dir := t.TempDir()
-		empty(t, dir, Download(ctx, server.Client(), server.URL+"/a.raw", filepath.Join(dir, "a.raw"), hashString(content), 0o644, nil))
-	})
-	t.Run("copy", func(t *testing.T) {
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		closeCopyFile = func(f *os.File) error { cancel(); return realClose(f) }
-		src := filepath.Join(t.TempDir(), "src")
-		if err := os.WriteFile(src, content, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		dir := t.TempDir()
-		empty(t, dir, copyFile(ctx, src, filepath.Join(dir, "a.raw"), 0o644))
-	})
 }

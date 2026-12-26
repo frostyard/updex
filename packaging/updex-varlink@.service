@@ -3,7 +3,7 @@
 # Never add an option here that gives the service its own mount namespace
 # (ProtectSystem=, PrivateTmp=, ReadWritePaths=, ProtectKernelTunables=, ...):
 # systemd-sysext would then merge the extensions where only this service sees
-# them. The options below are systemd.RefreshSandboxDirectives.
+# them. The options after RuntimeMaxSec= are systemd.RefreshSandboxDirectives.
 
 [Unit]
 Description=Extension Update Service (Varlink)
@@ -11,6 +11,10 @@ Documentation=https://github.com/frostyard/updex/blob/main/docs/specs/varlink-in
 
 [Service]
 ExecStart=-/usr/bin/updex varlink-server
+# The last resort against a command that hangs. It counts from the start of the
+# connection, the password question included. An update has its own, shorter
+# limit for downloads.
+RuntimeMaxSec=30min
 NoNewPrivileges=yes
 RestrictRealtime=yes
 LockPersonality=yes

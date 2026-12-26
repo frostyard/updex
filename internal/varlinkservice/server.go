@@ -43,7 +43,8 @@ const (
 	// service keep in memory. A valid call is far smaller.
 	maxMessage = 64 << 10
 
-	// updateTimeout bounds an update. It starts when polkit has given
+	// updateTimeout stops the downloads of an update. Links and the refresh
+	// do not get it: they run to their end. It starts when polkit has given
 	// permission, so the time a person needs for the password does not count.
 	updateTimeout = 5 * time.Minute
 
@@ -271,15 +272,10 @@ func (s *Service) updateFeatures(ctx context.Context, conn *net.UnixConn, gone <
 		s.Log.Printf("Nothing was changed: %s", cause)
 		return &reply{Error: errOperationInProgress, Parameters: struct{}{}}
 	case err == nil:
-		// UpdateFeatures returns an error when it has outlasted ctx, so this
-		// answer and the last-run record agree.
 		s.Log.Printf("Update finished (%d features)", len(results))
 		return &reply{Parameters: updateReply{Features: features}}
-	case ctx.Err() != nil && errors.Is(err, context.DeadlineExceeded):
-		s.Log.Printf("Update failed, it took longer than its time limit: %s", cause)
-		return &reply{Error: errUpdateFailed, Parameters: updateReply{Features: features, Message: textTimeLimit}}
 	}
-	name, message := failure(results, err)
+	name, message := failure(results, err, ctx.Err())
 	if name == errActivationIncomplete {
 		s.Log.Printf("Update finished, but its activation did not: %s", cause)
 	} else {

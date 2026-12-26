@@ -400,30 +400,6 @@ func TestFailedComponentIsNotOnlyAnIncompleteActivation(t *testing.T) {
 	}
 }
 
-// UpdateFeatures returns an error with the one of its context when it has
-// outlasted it. That is a failed update, whatever else the error has.
-func TestUpdateOverTheTimeLimitFails(t *testing.T) {
-	for name, err := range map[string]error{
-		"stopped":    fmt.Errorf("refresh: %w", context.DeadlineExceeded),
-		"incomplete": errors.Join(sysext.ErrActivationIncomplete, context.DeadlineExceeded),
-	} {
-		t.Run(name, func(t *testing.T) {
-			c := serve(t, t.Context(), &Service{
-				authorize:   allow,
-				updateLimit: time.Millisecond,
-				Update: func(ctx context.Context) ([]updex.UpdateFeaturesResult, error) {
-					<-ctx.Done()
-					return nil, err
-				},
-			})
-			c.send(updateCall)
-			if name, parameters := c.receive(); name != errUpdateFailed || parameters != `{"features":[],"message":"`+textTimeLimit+`"}` {
-				t.Errorf("reply = %s %s", name, parameters)
-			}
-		})
-	}
-}
-
 // Any user can connect, so a client that does nothing must not keep a process.
 func TestSilentClientsAreDropped(t *testing.T) {
 	const limit = 50 * time.Millisecond

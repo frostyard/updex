@@ -160,7 +160,7 @@ func (c *Client) gateMinImage(ctx context.Context, feature string, transfers []*
 		gate, err := c.minImageGate(ctx, feature, transfer, nb)
 		results[i].nextBootImage = gate.nextBoot
 		if err != nil {
-			results[i].err = orStopped(ctx, err)
+			results[i].err = err
 			failed = true
 			continue
 		}

@@ -1,6 +1,7 @@
 package varlinkservice
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"regexp"
@@ -18,7 +19,7 @@ import (
 const (
 	seeLog = " The system log has the details."
 
-	textTimeLimit   = "The update took longer than 5 minutes and was stopped. You can start it again." + seeLog
+	textTimeLimit   = "One or more components could not be updated, because the update took longer than 5 minutes. You can start it again." + seeLog
 	textUnreachable = "No source of the extensions could be reached." + seeLog
 	textComponents  = "One or more components could not be updated." + seeLog
 	textBoth        = "One or more components could not be updated, and the activation of the others did not finish." + seeLog
@@ -109,14 +110,17 @@ func componentFailed(results []updex.UpdateFeaturesResult) bool {
 }
 
 // failure returns the error name and the message for an update that ended with
-// err. ActivationIncomplete is only for an update without a failed component.
-func failure(results []updex.UpdateFeaturesResult, err error) (name, message string) {
+// err. limit is the error of the update's context. ActivationIncomplete is only
+// for an update without a failed component.
+func failure(results []updex.UpdateFeaturesResult, err, limit error) (name, message string) {
 	incomplete := errors.Is(err, sysext.ErrActivationIncomplete)
 	switch {
 	case errors.Is(err, updex.ErrSourcesUnreachable):
 		return errUpdateFailed, textUnreachable
 	case componentFailed(results) && incomplete:
 		return errUpdateFailed, textBoth
+	case componentFailed(results) && limit != nil && errors.Is(err, context.DeadlineExceeded):
+		return errUpdateFailed, textTimeLimit
 	case componentFailed(results):
 		return errUpdateFailed, textComponents
 	case incomplete:

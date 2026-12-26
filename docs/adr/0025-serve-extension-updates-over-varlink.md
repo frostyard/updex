@@ -44,9 +44,11 @@ update options. The contract is
   answer is no. updex ships no polkit rule that skips the password.
 - **A started update finishes.** A client that leaves while the password
   question is open cancels the question. After permission the connection no
-  longer matters, and the update has 5 minutes. updex checks the limit before
-  each step that changes something, and the limit also stops the commands of
-  the refresh.
+  longer matters. After 5 minutes the update downloads nothing more. A refresh
+  that has begun is not stopped, because half a refresh is worse than a slow
+  one, and the reply says how it ended.
+- **systemd ends a service that hangs.** `RuntimeMaxSec=30min` is the last
+  resort. The client then loses its connection.
 - **Replies have fixed error texts.** An SDK error can name paths and source
   URLs, and every local user can call. The journal has the error without the
   URLs, because they can contain passwords.
@@ -68,11 +70,11 @@ the features that updex manages.
 - Every local user can start a root process that parses their messages. The
   server therefore accepts one small message at a time (64 KiB), refuses
   unknown parameters, and drops a client that sends no complete call or does not
-  take its reply for 30 seconds. An open password question has no limit of its
-  own. The limits are 16 connections for each user and 64 in total (the default
-  of `MaxConnections=`).
-- An update that reaches its limit during the refresh can leave the activation
-  unfinished.
+  take its reply for 30 seconds. An open password question ends with the
+  30 minutes of the service. The limits are 16 connections for each user and 64
+  in total (the default of `MaxConnections=`).
+- If the 30 minutes end during a refresh, the activation can stay unfinished.
+  The time for the password counts too.
 - Callers other than root need Linux 6.5 (`SO_PEERPIDFD`) and polkit 124 (pidfd
   subjects). With older ones they are refused.
 - A root program that forwards other people's connections to the socket acts as

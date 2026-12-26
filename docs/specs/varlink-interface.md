@@ -39,8 +39,9 @@ The service returns the same text to `varlinkctl introspect`.
 | `allowInteractiveAuthentication` | bool | no | polkit may ask the user to authenticate. Default: false. |
 
 The method updates every enabled feature as `updex features update` does with
-no options, the refresh of the merged extensions included. The reply is `features`, a list with one entry for each enabled feature that has at
-least one transfer. A feature without transfers has no entry, so the list can be
+no options, the refresh of the merged extensions included. The reply is
+`features`, a list with one entry for each enabled feature that has at least one
+transfer. A feature without transfers has no entry, so the list can be
 empty although a feature is enabled. The entries have the fields of
 `UpdateFeaturesResult` in the [SDK reference](sdk-api.md), with the same JSON
 names. These texts differ:
@@ -80,19 +81,25 @@ without the URLs, because they can contain passwords.
   local session. The package MUST NOT ship a polkit rule.
 - There is one reply, when the update has ended. `more` has no effect, and a
   `oneway` call gets no reply.
-- A client MUST NOT use a short time limit. An update can take 5 minutes, and
-  the time for the password comes before that. `varlinkctl` stops after 45
-  seconds without `--timeout=infinity`.
+- A client MUST NOT use a short time limit. `varlinkctl` stops after 45 seconds
+  without `--timeout=infinity`.
 - When the client closes the connection while the password question is open, the
   question is cancelled and nothing is changed.
 - When the client closes the connection after the update has started, the update
   finishes. The result is in the journal and in the
   [last-run record](last-run-record.md).
-- The update has 5 minutes from the permission on. After that, updex starts no
-  new download, link move, removal of an old image, or refresh command. A
-  command of the refresh that runs gets SIGTERM, and SIGKILL after 10 seconds.
-  When not all links of a feature have moved, they are put back. The answer is
-  `UpdateFailed`.
+- 5 minutes after the permission, a running download stops and no other one
+  starts. A component that needs one has an `error`, and the reply is
+  `UpdateFailed`. A link step or a refresh that has begun runs to its end, and
+  the reply says how it ended: an update that needs more than 5 minutes only for
+  that is not a failure.
+- After the 5 minutes, updex cannot read compressed images, because it starts no
+  `dump.erofs`. If the refresh would activate one, the refresh is left out and
+  `refresh_skipped` says so. The links stay, and the next update refreshes.
+- systemd ends a service process, and the commands it runs, 30 minutes after
+  its connection was made (`RuntimeMaxSec=`). This time includes the password
+  question. The client then loses its connection and gets no reply. A client
+  MUST treat that as an unknown result.
 - A client has 30 seconds to send a complete message, counted from the start of
   the connection or from the last reply, and 30 seconds to take a reply. Then
   the service closes the connection. The password question and the update do not

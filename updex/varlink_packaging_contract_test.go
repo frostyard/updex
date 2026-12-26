@@ -36,9 +36,10 @@ func unitSection(t *testing.T, name, section string) []string {
 
 // TestVarlinkServiceSharesTheHostMountNamespace: the service merges extensions
 // for the whole system, so it may only have the hardening options that keep it
-// in the host's mount namespace.
+// in the host's mount namespace. RuntimeMaxSec= ends a service that hangs; it
+// has no effect with Type=oneshot, so there is no Type= here.
 func TestVarlinkServiceSharesTheHostMountNamespace(t *testing.T) {
-	want := append([]string{"ExecStart=-/usr/bin/updex varlink-server"}, systemd.RefreshSandboxDirectives...)
+	want := append([]string{"ExecStart=-/usr/bin/updex varlink-server", "RuntimeMaxSec=30min"}, systemd.RefreshSandboxDirectives...)
 	if got := unitSection(t, "updex-varlink@.service", "Service"); !slices.Equal(got, want) {
 		t.Errorf("[Service] = %q, want exactly %q", got, want)
 	}

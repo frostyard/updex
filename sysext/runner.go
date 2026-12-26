@@ -1,7 +1,6 @@
 package sysext
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -9,8 +8,6 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
-	"syscall"
-	"time"
 
 	"github.com/frostyard/updex/v2/config"
 )
@@ -69,18 +66,7 @@ type DefaultRunner struct {
 	stderr io.Writer
 }
 
-// stopDelay is how long a command of a refresh gets to end after SIGTERM,
-// before it is killed.
-//
-// It is a variable so a test does not have to wait for it.
-var stopDelay = 10 * time.Second
-
-// Refresh is RefreshContext without a time limit.
-func (r *DefaultRunner) Refresh() error {
-	return r.RefreshContext(context.Background())
-}
-
-// RefreshContext activates the staged images in the ADR-0019 order, chosen by the
+// Refresh activates the staged images in the ADR-0019 order, chosen by the
 // major version that systemd-sysext reports:
 //
 //   - 260 and newer, or an unreadable version: systemd-sysext refresh
@@ -108,12 +94,8 @@ func (r *DefaultRunner) Refresh() error {
 // must still reach the manager. When the last refresh then succeeds, the
 // error wraps ErrActivationIncomplete. A tmpfiles failure is one warning line
 // on stderr, so one bad rule cannot fail every refresh.
-//
-// The end of ctx stops the command that runs, the version query included
-// (SIGTERM, then SIGKILL after 10 seconds), and starts no other one. The error
-// then wraps the one of ctx.
-func (r *DefaultRunner) RefreshContext(ctx context.Context) error {
-	version, known := r.systemdVersion(ctx)
+func (r *DefaultRunner) Refresh() error {
+	version, known := r.systemdVersion()
 	noReload := !known || version >= 255
 	// 260 added --always-refresh. An unreadable version takes the newest
 	// form: the unknown option then fails loudly.
@@ -122,27 +104,22 @@ func (r *DefaultRunner) RefreshContext(ctx context.Context) error {
 	// Step 1: merge the new set, without a reload when the version can
 	// skip one. Older systemd never reloads in a refresh.
 	if noReload {
-		if err := r.exec(ctx, "systemd-sysext", "refresh", "--no-reload"); err != nil {
+		if err := r.exec("systemd-sysext", "refresh", "--no-reload"); err != nil {
 			return fmt.Errorf("systemd-sysext refresh failed: %w", err)
 		}
 	} else {
-		if err := r.exec(ctx, "systemd-sysext", "refresh"); err != nil {
+		if err := r.exec("systemd-sysext", "refresh"); err != nil {
 			return fmt.Errorf("systemd-sysext refresh failed: %w", err)
 		}
 	}
 
 	var sysusersErr error
-	if err := r.exec(ctx, "systemd-sysusers"); err != nil {
+	if err := r.exec("systemd-sysusers"); err != nil {
 		sysusersErr = fmt.Errorf("systemd-sysusers failed after refresh: %w", err)
 	}
 
-	tmpfilesErr := r.exec(ctx, "systemd-tmpfiles", tmpfilesArgs(known, version)...)
-	if ctxErr := ctx.Err(); ctxErr != nil && (tmpfilesErr != nil || sysusersErr != nil) {
-		// Not a failure of tmpfiles alone: the sequence was stopped.
-		return errors.Join(fmt.Errorf("activation stopped after refresh: %w", ctxErr), sysusersErr, tmpfilesErr)
-	}
-	if tmpfilesErr != nil {
-		fmt.Fprintf(r.errStream(), "warning: systemd-tmpfiles --create failed after refresh: %v\n", tmpfilesErr)
+	if err := r.exec("systemd-tmpfiles", tmpfilesArgs(known, version)...); err != nil {
+		fmt.Fprintf(r.errStream(), "warning: systemd-tmpfiles --create failed after refresh: %v\n", err)
 	}
 
 	// The last refresh, only when step 1 skipped the reload.
@@ -152,7 +129,7 @@ func (r *DefaultRunner) RefreshContext(ctx context.Context) error {
 		if alwaysRefresh {
 			args = append(args, "--always-refresh=yes")
 		}
-		if err := r.exec(ctx, "systemd-sysext", args...); err != nil {
+		if err := r.exec("systemd-sysext", args...); err != nil {
 			refreshErr = fmt.Errorf("systemd-sysext refresh failed: %w", err)
 		}
 	}
@@ -170,14 +147,14 @@ func (r *DefaultRunner) RefreshContext(ctx context.Context) error {
 }
 
 func (r *DefaultRunner) Merge() error {
-	if err := r.exec(context.Background(), "systemd-sysext", "merge"); err != nil {
+	if err := r.exec("systemd-sysext", "merge"); err != nil {
 		return fmt.Errorf("systemd-sysext merge failed: %w", err)
 	}
 	return nil
 }
 
 func (r *DefaultRunner) Unmerge() error {
-	if err := r.exec(context.Background(), "systemd-sysext", "unmerge"); err != nil {
+	if err := r.exec("systemd-sysext", "unmerge"); err != nil {
 		return fmt.Errorf("systemd-sysext unmerge failed: %w", err)
 	}
 	return nil
@@ -198,8 +175,8 @@ func (r *DefaultRunner) LinkVersionAt(t *config.Transfer, sysextDir, version str
 // systemdVersion reports the major systemd version, from the first line of
 // systemd-sysext --version. It returns false when the command fails or the
 // line does not parse.
-func (r *DefaultRunner) systemdVersion(ctx context.Context) (int, bool) {
-	out, err := r.query(ctx, "systemd-sysext", "--version")
+func (r *DefaultRunner) systemdVersion() (int, bool) {
+	out, err := r.query("systemd-sysext", "--version")
 	if err != nil {
 		return 0, false
 	}
@@ -240,41 +217,24 @@ func tmpfilesArgs(known bool, version int) []string {
 	return []string{"--create"}
 }
 
-// exec runs one command through the seam, or with os/exec when it is nil. It
-// starts nothing after the end of ctx.
-func (r *DefaultRunner) exec(ctx context.Context, name string, args ...string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
+// exec runs one command through the seam, or with os/exec when it is nil.
+func (r *DefaultRunner) exec(name string, args ...string) error {
 	if r.run != nil {
 		return r.run(name, args...)
 	}
-	cmd := command(ctx, name, args...)
+	cmd := exec.Command(name, args...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	err := cmd.Run()
-	if ctxErr := ctx.Err(); err != nil && ctxErr != nil && !errors.Is(err, ctxErr) {
-		return fmt.Errorf("%w (%w)", ctxErr, err)
-	}
-	return err
+	return cmd.Run()
 }
 
 // query runs one command through the output seam, or with os/exec when it is
 // nil, and returns its standard output.
-func (r *DefaultRunner) query(ctx context.Context, name string, args ...string) ([]byte, error) {
+func (r *DefaultRunner) query(name string, args ...string) ([]byte, error) {
 	if r.output != nil {
 		return r.output(name, args...)
 	}
-	return command(ctx, name, args...).Output()
-}
-
-// command is a command that gets SIGTERM at the end of ctx, and SIGKILL after
-// stopDelay.
-func command(ctx context.Context, name string, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
-	cmd.WaitDelay = stopDelay
-	return cmd
+	return exec.Command(name, args...).Output()
 }
 
 // errStream is the writer for warning text.

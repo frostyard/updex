@@ -59,9 +59,10 @@ type FeatureUpdate (
 # refreshes the merged extensions, as "updex features update" does. A reply
 # without an error does not always mean that the new versions run now: the
 # refresh can be left out, and a component can be held at its version. There is
-# one reply, when the update has ended. An update that takes longer than 5
-# minutes fails. Closing the connection cancels a pending authentication
-# request; it does not stop an update that has started.
+# one reply, when the update has ended. After 5 minutes the update downloads
+# nothing more; a refresh that has begun still finishes. Closing the connection
+# cancels a pending authentication request; it does not stop an update that has
+# started. If the connection ends without a reply, the result is unknown.
 #
 # Also returns org.varlink.service.PermissionDenied and
 # io.systemd.InteractiveAuthenticationRequired.

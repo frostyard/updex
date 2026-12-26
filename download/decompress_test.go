@@ -3,11 +3,8 @@ package download
 import (
 	"bytes"
 	"compress/gzip"
-	"context"
-	"errors"
 	"io"
 	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/klauspost/compress/zstd"
@@ -174,7 +171,7 @@ func TestDecompressFile(t *testing.T) {
 	}
 
 	// Test decompression
-	if err := decompressFile(t.Context(), srcPath, dstPath, "gz", DefaultMaxDecompressedSize); err != nil {
+	if err := decompressFile(srcPath, dstPath, "gz", DefaultMaxDecompressedSize); err != nil {
 		t.Fatalf("decompressFile() error = %v", err)
 	}
 
@@ -210,7 +207,7 @@ func TestDecompressFileZstd(t *testing.T) {
 		t.Fatalf("failed to write compressed file: %v", err)
 	}
 
-	if err := decompressFile(t.Context(), srcPath, dstPath, "zstd", DefaultMaxDecompressedSize); err != nil {
+	if err := decompressFile(srcPath, dstPath, "zstd", DefaultMaxDecompressedSize); err != nil {
 		t.Fatalf("decompressFile() error = %v", err)
 	}
 
@@ -245,7 +242,7 @@ func TestDecompressFileXZ(t *testing.T) {
 		t.Fatalf("failed to write compressed file: %v", err)
 	}
 
-	if err := decompressFile(t.Context(), srcPath, dstPath, "xz", DefaultMaxDecompressedSize); err != nil {
+	if err := decompressFile(srcPath, dstPath, "xz", DefaultMaxDecompressedSize); err != nil {
 		t.Fatalf("decompressFile() error = %v", err)
 	}
 
@@ -268,7 +265,7 @@ func TestDecompressFileUnsupported(t *testing.T) {
 		t.Fatalf("failed to write test file: %v", err)
 	}
 
-	err := decompressFile(t.Context(), srcPath, dstPath, "unsupported", DefaultMaxDecompressedSize)
+	err := decompressFile(srcPath, dstPath, "unsupported", DefaultMaxDecompressedSize)
 	if err == nil {
 		t.Error("expected error for unsupported compression type")
 	}
@@ -276,7 +273,7 @@ func TestDecompressFileUnsupported(t *testing.T) {
 
 func TestDecompressFileNonexistentSource(t *testing.T) {
 	tmpDir := t.TempDir()
-	err := decompressFile(t.Context(), "/nonexistent/path", tmpDir+"/test.out", "gz", DefaultMaxDecompressedSize)
+	err := decompressFile("/nonexistent/path", tmpDir+"/test.out", "gz", DefaultMaxDecompressedSize)
 	if err == nil {
 		t.Error("expected error for nonexistent source file")
 	}
@@ -299,35 +296,5 @@ func TestStripCompressionSuffix(t *testing.T) {
 		if got := StripCompressionSuffix(tt.in); got != tt.want {
 			t.Errorf("StripCompressionSuffix(%q) = %q, want %q", tt.in, got, tt.want)
 		}
-	}
-}
-
-// TestLongFileWorkStopsWithTheContext: an image can have gigabytes, so the
-// steps after the transfer must end with the context too.
-func TestLongFileWorkStopsWithTheContext(t *testing.T) {
-	dir := t.TempDir()
-	src := filepath.Join(dir, "src.gz")
-	var compressed bytes.Buffer
-	w := gzip.NewWriter(&compressed)
-	if _, err := w.Write([]byte("content")); err != nil {
-		t.Fatal(err)
-	}
-	if err := w.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(src, compressed.Bytes(), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	if err := decompressFile(ctx, src, filepath.Join(dir, "out"), "gz", DefaultMaxDecompressedSize); !errors.Is(err, context.Canceled) {
-		t.Errorf("decompressFile() = %v, want context.Canceled", err)
-	}
-	dst := filepath.Join(dir, "copy")
-	if err := copyFile(ctx, src, dst, 0o644); !errors.Is(err, context.Canceled) {
-		t.Errorf("copyFile() = %v, want context.Canceled", err)
-	}
-	if _, err := os.Stat(dst); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("copyFile() left a file: %v", err)
 	}
 }
