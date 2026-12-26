@@ -425,11 +425,12 @@ The *link* is what the next boot merges, so it is compared with the
 of `bootc status --json` when bootc reports `rollbackQueued: true` (the next
 boot is the rollback deployment; a queued rollback without that version is an
 error), else `.status.staged.image.version` when bootc reports a staged
-deployment (a staged deployment without that version is an error: the next
-boot is known to be the staged image, its version is not), else
-`IMAGE_VERSION` from the first readable of the client's os-release files
-(`/etc/os-release`, `/usr/lib/os-release`; `RuntimePaths.OSReleasePaths`). A
-host without `bootc`, or with no staged deployment, uses the os-release.
+deployment that is not download-only. If that deployment has no version,
+this is an error: the next boot is known to be the staged image, its version
+is not. With no `bootc`, no staged deployment, or `downloadOnly: true` on the
+staged deployment, use `IMAGE_VERSION` from the first readable of the client's
+os-release files (`/etc/os-release`, `/usr/lib/os-release`;
+`RuntimePaths.OSReleasePaths`).
 bootc reads `image.version` from the OCI manifest annotation
 `org.opencontainers.image.version` of the OS image (not from the config label
 of the same name), so an OS image that uses the key on its sysexts must carry
