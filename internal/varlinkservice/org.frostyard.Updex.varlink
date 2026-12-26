@@ -29,6 +29,7 @@ type ComponentUpdate (
   installed: bool,
   # Never set here: this interface has no dry run.
   dry_run: ?bool,
+  # A fixed text for the cause. The system log has the details.
   error: ?string,
   next_action_message: ?string,
   removed_versions: ?[]string,
@@ -44,7 +45,7 @@ type ComponentUpdate (
   linked: ?bool
 )
 
-# What the update did for one enabled feature.
+# What the update did for one enabled feature that has components.
 type FeatureUpdate (
   feature: string,
   results: []ComponentUpdate,
@@ -54,9 +55,11 @@ type FeatureUpdate (
   refresh_skipped: ?string
 )
 
-# Downloads, installs and activates the newest version of every enabled
-# feature, as "updex features update" does. There is one reply, when the update
-# has ended. Closing the connection cancels a pending authentication request;
+# Downloads and installs the newest version of every enabled feature and
+# activates it, as "updex features update" does. A version that the running
+# system cannot use yet waits for the next boot (refresh_skipped), and a
+# rollback holds a feature at its version. There is one reply, when the update
+# has ended. An update that takes longer than 5 minutes fails. Closing the connection cancels a pending authentication request;
 # it does not stop an update that has started.
 #
 # Also returns org.varlink.service.PermissionDenied and
@@ -73,7 +76,8 @@ error ActivationIncomplete (
   message: string
 )
 
-# The update failed. features says what happened to each feature, and is empty
+# The update failed. message is a fixed text for people, and the system log has
+# the details. features says what happened to each feature, and is empty
 # when the update failed before it reached one.
 error UpdateFailed (
   features: []FeatureUpdate,

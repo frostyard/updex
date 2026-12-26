@@ -45,17 +45,29 @@ func TestVarlinkServiceSharesTheHostMountNamespace(t *testing.T) {
 }
 
 func TestVarlinkSocket(t *testing.T) {
-	socket := unitSection(t, "updex-varlink.socket", "Socket")
-	for _, want := range []string{
+	want := []string{
 		"ListenStream=/run/frostyard/org.frostyard.Updex",
 		"Symlinks=/run/varlink/registry/org.frostyard.Updex",
-		"Accept=yes",
+		"FileDescriptorName=varlink",
 		"SocketMode=0666",
+		"Accept=yes",
+		"AcceptFileDescriptors=no",
 		"MaxConnectionsPerSource=16",
-	} {
-		if !slices.Contains(socket, want) {
-			t.Errorf("[Socket] = %q, want it to contain %s", socket, want)
-		}
+		"XAttrEntryPoint=user.varlink=entrypoint",
+		"XAttrListen=user.varlink=listen",
+		"XAttrAccept=user.varlink=server",
+	}
+	if got := unitSection(t, "updex-varlink.socket", "Socket"); !slices.Equal(got, want) {
+		t.Errorf("[Socket] = %q, want exactly %q", got, want)
+	}
+	// The two "|" conditions keep the socket off before systemd 262. A systemd
+	// that does not know ConditionVersion= is left with the one that is never
+	// true. scripts/units-check.sh evaluates them.
+	conditions := slices.DeleteFunc(unitSection(t, "updex-varlink.socket", "Unit"), func(line string) bool {
+		return !strings.HasPrefix(line, "Condition")
+	})
+	if want := []string{"ConditionCapability=CAP_SYS_ADMIN", "ConditionVersion=|systemd >= 262", "ConditionPathExists=|!/"}; !slices.Equal(conditions, want) {
+		t.Errorf("conditions = %q, want exactly %q", conditions, want)
 	}
 	// With an [Install] section, "systemctl preset-all" would manage the
 	// socket, and an image would have to list it in a preset.
@@ -153,6 +165,11 @@ func TestPackageStartsOnlyTheVarlinkSocket(t *testing.T) {
 	for format, want := range map[string]string{"deb": "polkitd", "rpm": "polkit", "apk": "polkit", "": "polkitd"} {
 		if !slices.Contains(depends[format], want) {
 			t.Errorf("dependencies of %q = %q, want %s in it", format, depends[format], want)
+		}
+		// The package must install where systemd is older than 262: only the
+		// socket needs that version, and it has its own condition.
+		if slices.ContainsFunc(depends[format], func(name string) bool { return strings.HasPrefix(name, "systemd") }) {
+			t.Errorf("dependencies of %q = %q, want no systemd in it", format, depends[format])
 		}
 	}
 }

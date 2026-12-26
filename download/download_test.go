@@ -463,7 +463,7 @@ func TestCopyFileCopiesContentAndMode(t *testing.T) {
 	}
 	dstPath := filepath.Join(t.TempDir(), "target.raw")
 
-	if err := copyFile(srcPath, dstPath, 0750); err != nil {
+	if err := copyFile(t.Context(), srcPath, dstPath, 0750); err != nil {
 		t.Fatalf("copyFile() error = %v", err)
 	}
 	got, err := os.ReadFile(dstPath)
@@ -504,7 +504,7 @@ func TestCopyFileCloseFailurePreservesTarget(t *testing.T) {
 		return closeErr
 	}
 
-	err := copyFile(srcPath, dstPath, 0644)
+	err := copyFile(t.Context(), srcPath, dstPath, 0644)
 	if !errors.Is(err, closeErr) {
 		t.Fatalf("copyFile() error = %v, want it to wrap %v", err, closeErr)
 	}

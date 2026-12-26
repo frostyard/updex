@@ -2,9 +2,13 @@ package sysext
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // fakeRun records each call as "name arg arg" and returns the error the
@@ -314,6 +318,76 @@ func TestDefaultRunnerMergeAndUnmerge(t *testing.T) {
 			}
 			if len(calls) != 1 || calls[0] != tt.wantCall {
 				t.Errorf("ran %q, want only %q", calls, tt.wantCall)
+			}
+		})
+	}
+}
+
+// TestRefreshContextStopsTheRunningCommand uses real processes: a
+// systemd-sysext that would run for a minute.
+func TestRefreshContextStopsTheRunningCommand(t *testing.T) {
+	dir := t.TempDir()
+	calls := filepath.Join(dir, "calls")
+	script := `#!/bin/sh
+case $1 in --version) echo "systemd 262 (262)"; exit ;; esac
+sleep 60 &
+trap 'kill $!; echo terminated >> "` + calls + `"; exit 1' TERM
+echo "$*" >> "` + calls + `"
+wait
+`
+	if err := os.WriteFile(filepath.Join(dir, "systemd-sysext"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		for ctx.Err() == nil {
+			if data, err := os.ReadFile(calls); err == nil && len(data) > 0 {
+				cancel()
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+	start := time.Now()
+	if err := (&DefaultRunner{}).RefreshContext(ctx); !errors.Is(err, context.Canceled) {
+		t.Errorf("RefreshContext = %v, want context.Canceled", err)
+	}
+	if took := time.Since(start); took > 30*time.Second {
+		t.Errorf("RefreshContext took %v after the end of its context", took)
+	}
+	if got, err := os.ReadFile(calls); err != nil || string(got) != "refresh --no-reload\nterminated\n" {
+		t.Errorf("calls = %q (%v)", got, err)
+	}
+}
+
+// TestRefreshContextStartsNothingLater: a limit that ends during a command
+// that succeeds still stops the sequence, and is no incomplete activation.
+func TestRefreshContextStartsNothingLater(t *testing.T) {
+	for _, last := range []string{"systemd-sysext refresh --no-reload", "systemd-sysusers", "systemd-tmpfiles --create --graceful"} {
+		t.Run(last, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var calls []string
+			r := &DefaultRunner{
+				stderr: &bytes.Buffer{},
+				output: func(string, ...string) ([]byte, error) { return []byte("systemd 262 (262)"), nil },
+				run: func(name string, args ...string) error {
+					call := strings.Join(append([]string{name}, args...), " ")
+					calls = append(calls, call)
+					if call == last {
+						cancel()
+					}
+					return nil
+				},
+			}
+			err := r.RefreshContext(ctx)
+			if !errors.Is(err, context.Canceled) || errors.Is(err, ErrActivationIncomplete) {
+				t.Errorf("RefreshContext = %v", err)
+			}
+			if calls[len(calls)-1] != last {
+				t.Errorf("calls = %q, want none after %q", calls, last)
 			}
 		})
 	}

@@ -141,12 +141,18 @@ type CheckResult struct {
 
 // UpdateResult represents the result of an update operation for a single component.
 type UpdateResult struct {
-	Component         string   `json:"component"`
-	Version           string   `json:"version"`
-	Downloaded        bool     `json:"downloaded"`
-	Installed         bool     `json:"installed"`
-	DryRun            bool     `json:"dry_run,omitempty"`
-	Error             string   `json:"error,omitempty"`
+	Component  string `json:"component"`
+	Version    string `json:"version"`
+	Downloaded bool   `json:"downloaded"`
+	Installed  bool   `json:"installed"`
+	DryRun     bool   `json:"dry_run,omitempty"`
+	Error      string `json:"error,omitempty"`
+	// ErrorClass is the cause of Error, one of the error_class values of the
+	// last-run record. Error can hold paths and URLs of this host; a program
+	// that answers other users shows a text for the class instead. It is
+	// empty when Error only says that another transfer of the feature failed.
+	// It is not part of the JSON form.
+	ErrorClass        string   `json:"-"`
 	NextActionMessage string   `json:"next_action_message,omitempty"`
 	RemovedVersions   []string `json:"removed_versions,omitzero"`
 	// RemovedOtherSuiteImages lists, in a dry run, the staged images of

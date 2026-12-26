@@ -57,6 +57,29 @@ func identifyPeer(conn *net.UnixConn) (*peer, error) {
 	return p, nil
 }
 
+// hungUp reports whether the other end of conn has closed it by now, or conn
+// cannot be asked. As for watchHangup, a client that only ended its own
+// sending side is still there.
+func hungUp(conn *net.UnixConn) bool {
+	raw, err := conn.SyscallConn()
+	if err != nil {
+		return true
+	}
+	gone := true
+	err = raw.Control(func(fd uintptr) {
+		fds := []unix.PollFd{{Fd: int32(fd)}}
+		for {
+			n, err := unix.Poll(fds, 0)
+			if errors.Is(err, unix.EINTR) {
+				continue
+			}
+			gone = err != nil || n > 0
+			return
+		}
+	})
+	return gone || err != nil
+}
+
 // watchHangup returns a channel that is closed when the other end of conn has
 // closed it. It reads nothing, so it never takes a byte of the next call. A
 // client that only ended its own sending side still waits for the reply and

@@ -243,11 +243,19 @@ system, the socket starts at the next boot or with
 `systemctl start updex-varlink.socket`. An administrator turns it off with
 `systemctl mask --now updex-varlink.socket`.
 
-The service needs systemd 262 or later. The packages depend on polkit
-(`polkitd` for deb, `polkit` for rpm and apk); without it, only root can use the
-service. `systemd-analyze` before 262 does not know the `XAttr*=` settings of
-the socket, so `scripts/units-check.sh` leaves those lines out there and says
-so.
+The socket starts only with systemd 262 or later; before that it stays off
+without a failure. Two conditions do this: `ConditionVersion=|systemd >= 262`,
+and `ConditionPathExists=|!/`, which is never true and decides alone where
+systemd (before 258) does not know the first one. Do not add a systemd version
+to the package dependencies: the rest of updex works with older ones. The
+packages depend on polkit (`polkitd` for deb, `polkit` for rpm and apk); without
+it, only root can use the service. The spec lists the
+[other requirements](../specs/varlink-interface.md#requirements).
+
+An older `systemd-analyze` does not know every setting of the socket, so
+`scripts/units-check.sh` leaves those lines out there and says so. It also
+checks that the version conditions give the right answer for the systemd it runs
+on.
 
 Do not add a hardening option to `updex-varlink@.service` that gives it its own
 mount namespace. `updex/varlink_packaging_contract_test.go` pins the allowed

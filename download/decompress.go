@@ -2,6 +2,7 @@ package download
 
 import (
 	"compress/gzip"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -15,8 +16,9 @@ import (
 // configured maximum size.
 var ErrDecompressedTooLarge = errors.New("decompressed image exceeds the maximum size")
 
-// decompressFile decompresses a file based on the compression type
-func decompressFile(srcPath, dstPath, compressionType string, maxBytes int64) (retErr error) {
+// decompressFile decompresses a file based on the compression type. It stops
+// when ctx ends.
+func decompressFile(ctx context.Context, srcPath, dstPath, compressionType string, maxBytes int64) (retErr error) {
 	if maxBytes <= 0 {
 		return fmt.Errorf("maximum decompressed size must be greater than zero")
 	}
@@ -37,11 +39,12 @@ func decompressFile(srcPath, dstPath, compressionType string, maxBytes int64) (r
 		}
 	}()
 
-	reader, err := DecompressReader(src, compressionType)
+	decompressed, err := DecompressReader(src, compressionType)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = reader.Close() }()
+	defer func() { _ = decompressed.Close() }()
+	reader := ctxReader{ctx, decompressed}
 
 	written, err := io.CopyN(dst, reader, maxBytes)
 	if err != nil && !errors.Is(err, io.EOF) {

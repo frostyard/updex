@@ -243,7 +243,7 @@ func Download(ctx context.Context, httpClient *http.Client, url, targetPath, exp
 	compressionType := detectCompression(url)
 	if compressionType != "" {
 		// Decompress to another temp file
-		if err := decompressFile(tmpPath, decompressedPath, compressionType, rs.maxDecompressedSize); err != nil {
+		if err := decompressFile(ctx, tmpPath, decompressedPath, compressionType, rs.maxDecompressedSize); err != nil {
 			_ = os.Remove(decompressedPath)
 			return fmt.Errorf("decompression failed: %w", err)
 		}
@@ -263,7 +263,7 @@ func Download(ctx context.Context, httpClient *http.Client, url, targetPath, exp
 	// Atomic rename to final location
 	if err := os.Rename(tmpPath, finalPath); err != nil {
 		// Cross-device link? Try copy instead
-		if err := copyFile(tmpPath, finalPath, os.FileMode(mode)); err != nil {
+		if err := copyFile(ctx, tmpPath, finalPath, os.FileMode(mode)); err != nil {
 			return fmt.Errorf("failed to move file to target: %w", err)
 		}
 		_ = os.Remove(tmpPath)
@@ -305,9 +305,23 @@ func StripCompressionSuffix(filename string) string {
 	return filename
 }
 
+// ctxReader fails with the error of ctx once ctx has ended, so a long copy or
+// decompression stops with its caller.
+type ctxReader struct {
+	ctx context.Context
+	io.Reader
+}
+
+func (r ctxReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.Reader.Read(p)
+}
+
 // copyFile atomically copies a file with the given mode. It writes to a temp
 // file on the destination device, syncs to disk, then renames into place.
-func copyFile(src, dst string, mode os.FileMode) error {
+func copyFile(ctx context.Context, src, dst string, mode os.FileMode) error {
 	srcFile, err := os.Open(src)
 	if err != nil {
 		return err
@@ -322,7 +336,7 @@ func copyFile(src, dst string, mode os.FileMode) error {
 	tmpPath := tmpFile.Name()
 	defer func() { _ = os.Remove(tmpPath) }() // clean up on failure
 
-	if _, err := io.Copy(tmpFile, srcFile); err != nil {
+	if _, err := io.Copy(tmpFile, ctxReader{ctx, srcFile}); err != nil {
 		_ = tmpFile.Close()
 		return err
 	}

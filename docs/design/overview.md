@@ -1463,13 +1463,18 @@ command `updex varlink-server`:
    to one with close-on-exec and unsets the `LISTEN_*` variables, so the
    commands of an update never get the connection. Their output goes to the
    journal, because the unit's standard output is not the socket.
-2. `varlinkservice.Service.Serve` reads one JSON message at a time.
+2. `varlinkservice.Service.Serve` reads one JSON message at a time, with a limit
+   of 30 seconds for each message and each reply.
    `UpdateFeatures` first calls `permit`: `identifyPeer` reads `SO_PEERCRED`
    and `SO_PEERPIDFD`, and `askPolkit` calls `CheckAuthorization` on the system
-   bus. `watchHangup` cancels the open question when the client leaves.
+   bus. `watchHangup` cancels the open question when the client leaves,
+   and `hungUp` asks the socket again just before the update starts.
 3. The update is `Client.UpdateFeatures` with zero options and a limit of
-   5 minutes, under the normal [operation lock](#operation-lock). The error is
-   mapped to a Varlink error, and the results go with it.
+   5 minutes, under the normal [operation lock](#operation-lock). The limit
+   reaches downloads, decompression and, through
+   `sysext.DefaultRunner.RefreshContext`, the commands of the refresh. The error
+   is mapped to a Varlink error, and the results go with it, with the fixed
+   texts of `internal/varlinkservice/texts.go` in place of SDK errors.
 
 The units and the policy are files in `packaging/`. They do not come from
 `updex units`, and `updex daemon` does not touch them.

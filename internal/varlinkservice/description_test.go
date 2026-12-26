@@ -40,6 +40,9 @@ func TestDescriptionMatchesTheResults(t *testing.T) {
 		want[name] = map[string]string{}
 		for field := range goType.Fields() {
 			jsonName, options, _ := strings.Cut(field.Tag.Get("json"), ",")
+			if jsonName == "-" {
+				continue
+			}
 			kind := varlinkType(t, names, field.Type)
 			if options != "" {
 				kind = "?" + kind

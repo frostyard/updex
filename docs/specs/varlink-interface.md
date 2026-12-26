@@ -2,8 +2,16 @@
 
 This contract governs how a program without root asks the system to update its
 enabled extensions. Consumers are desktop programs such as ChairLift, and
-people who use `varlinkctl`. The service needs systemd 262 or later and polkit
+people who use `varlinkctl`
 ([ADR-0025](../adr/0025-serve-extension-updates-over-varlink.md)).
+
+## Requirements
+
+| Requirement | Without it |
+| --- | --- |
+| systemd 262 or later | The socket does not start. The rest of updex works. |
+| Linux 6.5 or later, for `SO_PEERPIDFD` | Only root can update. Every other caller gets `PermissionDenied`. |
+| polkit that accepts a `pidfd` subject: 124 or later | The same: only root can update. |
 
 ## Interface
 
@@ -31,23 +39,38 @@ The service returns the same text to `varlinkctl introspect`.
 | `allowInteractiveAuthentication` | bool | no | polkit may ask the user for a password. Default: false. |
 
 The method updates every enabled feature as `updex features update` does with
-no options, and it applies the new versions to the running system. The reply is
-`features`, a list with one entry for each enabled feature. The entries have the
-fields of `UpdateFeaturesResult` in the [SDK reference](sdk-api.md), with the
-same JSON names. The list is empty when no feature is enabled.
+no options, and then refreshes the merged extensions of the running system. The
+reply is `features`, a list with one entry for each enabled feature that has at
+least one transfer. A feature without transfers has no entry, so the list can be
+empty although a feature is enabled. The entries have the fields of
+`UpdateFeaturesResult` in the [SDK reference](sdk-api.md), with the same JSON
+names. These texts differ:
+
+- `error` of a component is a fixed text for the cause.
+- `refresh_skipped` is a fixed text when an extension could not be checked.
+
+A reply without an error does not always mean that the new versions run now:
+
+- `refresh_skipped` is set when the running image cannot use an extension, or
+  that could not be checked. The refresh is then left out for the whole system,
+  and the changes wait for the next boot.
+- `needs_image`, `not_linked` and `held_by_rollback` mark a component that keeps
+  its old version.
 
 ### Errors
 
 | Error | Parameters | Meaning |
 | --- | --- | --- |
-| `org.frostyard.Updex.ActivationIncomplete` | `features`, `message` | The extensions are updated and merged, but their activation did not finish. A restart finishes it. |
-| `org.frostyard.Updex.UpdateFailed` | `features`, `message` | The update failed. `features` has the results so far, and can be empty. |
+| `org.frostyard.Updex.ActivationIncomplete` | `features`, `message` | Every component is updated and merged, but the activation did not finish. A restart finishes it. |
+| `org.frostyard.Updex.UpdateFailed` | `features`, `message` | The update failed, or a component of it did, also when the activation did not finish either. `features` has the results so far, and can be empty. |
 | `org.frostyard.Updex.OperationInProgress` | none | Another updex operation holds the lock. No extension was changed. |
 | `org.varlink.service.PermissionDenied` | none | polkit said no, the user dismissed the question, the caller could not be identified, or polkit could not be asked. The journal has the reason. |
 | `io.systemd.InteractiveAuthenticationRequired` | none | A password is needed, and the call did not allow the question or no authentication agent runs for the caller. |
 | `org.varlink.service.InvalidParameter` | `parameter` | The call has an unknown parameter or a wrong type. |
 
-`message` is text for people. A client decides by the error name.
+`message` is text for people. A client decides by the error name. The texts of a
+reply never contain the error of updex itself, because that can name paths and
+source URLs of the system, and any local user can call. The journal has it.
 
 ## Rules
 
@@ -65,9 +88,18 @@ same JSON names. The list is empty when no feature is enabled.
 - When the client closes the connection after the update has started, the update
   finishes. The result is in the journal and in the
   [last-run record](last-run-record.md).
-- An update that takes longer than 5 minutes is cancelled and ends with
-  `UpdateFailed`.
+- The update has 5 minutes from the permission on. Then updex starts nothing
+  new, stops a running command (SIGTERM, and SIGKILL after 10 seconds) and
+  releases the lock. The answer is `UpdateFailed`, also when the last step
+  succeeded after the limit. A new update continues where this one stopped. A
+  process that the kernel cannot end, for example in a disk operation that
+  hangs, can delay the answer.
+- A client has 30 seconds to send a complete message, counted from the start of
+  the connection or from the last reply, and 30 seconds to take a reply. Then
+  the service closes the connection. The password question and the update do not
+  count.
 - A message longer than 64 KiB, or one that is not JSON, closes the connection.
+- The protocol does not use file descriptors, and the socket refuses them.
 - A new optional field in a result type is a compatible change. Clients MUST
   ignore fields they do not know.
 

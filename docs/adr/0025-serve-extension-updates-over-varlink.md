@@ -32,8 +32,9 @@ update options. The contract is
 - **One process per connection.** `updex-varlink.socket` has `Accept=yes`.
   systemd starts `updex-varlink@.service` for a connection, and the process
   ends with it. `MaxConnectionsPerSource=16` limits each user.
-- **systemd 262 and later.** The service is only supported there, and it has no
-  workaround for older versions. The rest of updex keeps its own requirements.
+- **systemd 262 and later.** The socket starts only there, by a condition in its
+  unit. The package has no dependency on that version, because the rest of
+  updex keeps its own requirements.
 - **polkit decides first.** Before updex reads from the network or writes
   anything, it asks polkit about the action
   `org.frostyard.Updex.update-features`. The caller is the pidfd that
@@ -43,7 +44,10 @@ update options. The contract is
   answer is no. updex ships no polkit rule that skips the password.
 - **A started update finishes.** A client that leaves while the password
   question is open cancels the question. After permission the connection no
-  longer matters, and the update has 5 minutes.
+  longer matters, and the update has 5 minutes. The limit also stops the
+  commands of the refresh.
+- **Replies have fixed error texts.** An SDK error can name paths and source
+  URLs, and every local user can call. The journal has the error itself.
 - **No mount namespace.** The service has only the options in
   `systemd.RefreshSandboxDirectives`. With `ProtectSystem=` or `PrivateTmp=`,
   the extensions would be merged for the service alone.
@@ -60,10 +64,15 @@ the features that updex manages.
 - Any program can request an update without root code of its own, and
   `varlinkctl` can do the same from a shell.
 - Every local user can start a root process that parses their messages. The
-  server therefore accepts one small message at a time (64 KiB) and refuses
-  unknown parameters. A connection that sends nothing keeps its process until
-  the client closes it. The limits are 16 connections for each user and 64 in
-  total (the default of `MaxConnections=`).
+  server therefore accepts one small message at a time (64 KiB), refuses
+  unknown parameters, and drops a client that sends no complete call or does not
+  take its reply for 30 seconds. An open password question has no limit of its
+  own. The limits are 16 connections for each user and 64 in total (the default
+  of `MaxConnections=`).
+- An update that reaches its limit during the refresh can leave the activation
+  unfinished. The links are in place, so the next update or boot finishes it.
+- Callers other than root need Linux 6.5 (`SO_PEERPIDFD`) and polkit 124 (pidfd
+  subjects). With older ones they are refused.
 - A root program that forwards other people's connections to the socket acts as
   root, and polkit is not asked about them.
 - polkit keeps a permission for the calling process. A program that stays open

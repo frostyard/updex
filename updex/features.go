@@ -1058,7 +1058,9 @@ func (c *Client) updateFeatures(ctx context.Context, opts UpdateFeaturesOptions,
 
 			if in.err != nil {
 				result.Error = in.err.Error()
-				if in.notLinked {
+				if !in.notLinked {
+					result.ErrorClass = string(classifyError(in.err))
+				} else {
 					// The image is staged (or was already) but its link did
 					// not move; report what is on disk.
 					result.Version = in.outcome.Version
@@ -1219,7 +1221,7 @@ func (c *Client) updateFeatures(ctx context.Context, opts UpdateFeaturesOptions,
 		c.msg("Dry run: skipping sysext refresh")
 	case !opts.NoRefresh:
 		refreshState = refreshDone
-		if err := c.runner.Refresh(); err != nil {
+		if err := c.refreshWithin(ctx); err != nil {
 			// Installs and links are on disk but not activated. Results stay
 			// populated (Installed=true is accurate); the error tells the
 			// caller activation did not happen and the CLI exits non-zero.
@@ -1248,6 +1250,19 @@ func (c *Client) updateFeatures(ctx context.Context, opts UpdateFeaturesOptions,
 		return allResults, errors.Join(errs...)
 	}
 	return allResults, refreshErr
+}
+
+// refreshWithin refreshes only until ctx ends. Only DefaultRunner itself can be
+// stopped halfway: a type that embeds it and has its own Refresh must get that
+// call, and a runner without a context runs to its end.
+func (c *Client) refreshWithin(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if runner, ok := c.runner.(*sysext.DefaultRunner); ok {
+		return runner.RefreshContext(ctx)
+	}
+	return c.runner.Refresh()
 }
 
 // CheckFeatures checks if newer versions are available for all enabled

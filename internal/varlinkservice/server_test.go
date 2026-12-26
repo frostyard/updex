@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/frostyard/updex/v2/internal/fault"
 	"github.com/frostyard/updex/v2/sysext"
 	"github.com/frostyard/updex/v2/updex"
 )
@@ -220,17 +221,17 @@ func TestUpdateReplies(t *testing.T) {
 		{
 			name: "activation incomplete", results: results, err: fmt.Errorf("refresh: %w", sysext.ErrActivationIncomplete),
 			wantError:      "org.frostyard.Updex.ActivationIncomplete",
-			wantParameters: `{` + features + `,"message":"refresh: ` + sysext.ErrActivationIncomplete.Error() + `"}`,
+			wantParameters: `{` + features + `,"message":"` + textActivation + `"}`,
 		},
 		{
-			name: "failed", results: results, err: errors.New("docker/docker: no space"),
+			name: "failed", results: results, err: errors.New("sysext refresh failed: exit status 1"),
 			wantError:      "org.frostyard.Updex.UpdateFailed",
-			wantParameters: `{` + features + `,"message":"docker/docker: no space"}`,
+			wantParameters: `{` + features + `,"message":"` + textFailed + `"}`,
 		},
 		{
 			name: "failed before the first feature", err: errors.New("bad config"),
 			wantError:      "org.frostyard.Updex.UpdateFailed",
-			wantParameters: `{"features":[],"message":"bad config"}`,
+			wantParameters: `{"features":[],"message":"` + textFailed + `"}`,
 		},
 		{
 			name: "another operation runs", err: fmt.Errorf("%w (lock file /run/updex/lock)", updex.ErrBusy),
@@ -249,6 +250,184 @@ func TestUpdateReplies(t *testing.T) {
 				t.Errorf("reply = %q %s\nwant    %q %s", name, parameters, test.wantError, test.wantParameters)
 			}
 		})
+	}
+}
+
+// TestRepliesHideErrorTexts: the caller may be any local user, and the SDK's
+// texts have paths and source URLs of this system. The journal keeps them.
+func TestRepliesHideErrorTexts(t *testing.T) {
+	const secret = "open /etc/private.conf: https://user:password@example.org/x"
+	failed := func(class fault.Class) updex.UpdateResult {
+		return updex.UpdateResult{Component: "docker", Version: "29.1", Error: secret, ErrorClass: string(class)}
+	}
+	const tooOld = "refresh skipped: docker needs image >= 20261201 (running image 20261101); it takes effect at the next boot"
+	tests := []struct {
+		name, refreshSkipped string
+		component            updex.UpdateResult
+		err                  error
+		wantComponent        string
+		wantRefreshSkipped   string
+		wantMessage          string
+	}{
+		{name: "network", component: failed(fault.Network), err: errors.New(secret), wantComponent: "the source could not be reached or did not answer in time", wantMessage: textComponents},
+		{name: "http status", component: failed(fault.HTTPStatus), err: errors.New(secret), wantComponent: "the source answered with an error", wantMessage: textComponents},
+		{name: "signature", component: failed(fault.Signature), err: errors.New(secret), wantComponent: "the signature could not be verified", wantMessage: textComponents},
+		{name: "checksum", component: failed(fault.Checksum), err: errors.New(secret), wantComponent: "the file does not match its checksum", wantMessage: textComponents},
+		{name: "disk space", component: failed(fault.DiskSpace), err: errors.New(secret), wantComponent: "the disk is full", wantMessage: textComponents},
+		{name: "link", component: failed(fault.Link), err: errors.New(secret), wantComponent: "the extension could not be linked", wantMessage: textComponents},
+		{name: "config", component: failed(fault.Config), err: errors.New(secret), wantComponent: "the configuration is not valid", wantMessage: textComponents},
+		{name: "other", component: failed(fault.Other), err: errors.New(secret), wantComponent: "the component could not be updated", wantMessage: textComponents},
+		{name: "not linked", component: failed(""), err: errors.New(secret), wantComponent: "not linked: another component of this feature failed", wantMessage: textComponents},
+		{
+			name: "no source reached", component: failed(fault.Network), err: fmt.Errorf("%s: %w", secret, updex.ErrSourcesUnreachable),
+			wantComponent: "the source could not be reached or did not answer in time", wantMessage: textUnreachable,
+		},
+		{name: "whole update", component: updex.UpdateResult{Component: "docker"}, err: errors.New(secret), wantMessage: textFailed},
+		{name: "refresh check failed", refreshSkipped: "refresh skipped: cannot check docker: " + secret + "; it takes effect at the next boot", component: updex.UpdateResult{Component: "docker"}, wantRefreshSkipped: textRefreshSkipped},
+		{name: "running image too old", refreshSkipped: tooOld, component: updex.UpdateResult{Component: "docker"}, wantRefreshSkipped: tooOld},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			results := []updex.UpdateFeaturesResult{{Feature: "docker", Results: []updex.UpdateResult{test.component}, RefreshSkipped: test.refreshSkipped}}
+			c := serve(t, t.Context(), &Service{
+				authorize: allow,
+				Update:    func(context.Context) ([]updex.UpdateFeaturesResult, error) { return results, test.err },
+			})
+			c.send(updateCall)
+			_, parameters := c.receive()
+			for _, private := range []string{"private.conf", "password"} {
+				if strings.Contains(parameters, private) {
+					t.Errorf("the client gets %q: %s", private, parameters)
+				}
+			}
+			var got updateReply
+			if err := json.Unmarshal([]byte(parameters), &got); err != nil {
+				t.Fatal(err)
+			}
+			if component := got.Features[0].Results[0]; component.Error != test.wantComponent || component.Version != test.component.Version {
+				t.Errorf("component = %+v, want the error %q", component, test.wantComponent)
+			}
+			if got.Features[0].RefreshSkipped != test.wantRefreshSkipped || got.Message != test.wantMessage {
+				t.Errorf("refresh_skipped = %q, message = %q\nwant %q, %q", got.Features[0].RefreshSkipped, got.Message, test.wantRefreshSkipped, test.wantMessage)
+			}
+			_ = c.conn.Close()
+			_ = c.wait()
+			if test.err != nil && !strings.Contains(c.log.String(), secret) {
+				t.Errorf("the log has no cause:\n%s", c.log)
+			}
+			if results[0].Results[0].Error != test.component.Error {
+				t.Error("the results of the update were changed in place")
+			}
+		})
+	}
+}
+
+// A restart finishes an activation, but not a component that failed.
+func TestFailedComponentIsNotOnlyAnIncompleteActivation(t *testing.T) {
+	c := serve(t, t.Context(), &Service{authorize: allow, Update: func(context.Context) ([]updex.UpdateFeaturesResult, error) {
+		return []updex.UpdateFeaturesResult{{Feature: "docker", Results: []updex.UpdateResult{
+				{Component: "docker", Installed: true},
+				{Component: "compose", Error: "no space", ErrorClass: string(fault.DiskSpace)},
+			}}},
+			errors.Join(errors.New("one or more components failed to update"), fmt.Errorf("refresh: %w", sysext.ErrActivationIncomplete))
+	}})
+	c.send(updateCall)
+	name, parameters := c.receive()
+	if name != errUpdateFailed || !strings.Contains(parameters, `"message":"`+textBoth+`"`) {
+		t.Errorf("reply = %s %s, want %s with %q", name, parameters, errUpdateFailed, textBoth)
+	}
+}
+
+// An update that ends after its time limit is not a success, whatever it
+// returns.
+func TestUpdateOverTheTimeLimitFails(t *testing.T) {
+	for name, err := range map[string]error{"no error": nil, "cancelled": context.DeadlineExceeded, "incomplete": sysext.ErrActivationIncomplete} {
+		t.Run(name, func(t *testing.T) {
+			c := serve(t, t.Context(), &Service{
+				authorize:   allow,
+				updateLimit: time.Millisecond,
+				Update: func(ctx context.Context) ([]updex.UpdateFeaturesResult, error) {
+					<-ctx.Done()
+					return nil, err
+				},
+			})
+			c.send(updateCall)
+			if name, parameters := c.receive(); name != errUpdateFailed || parameters != `{"features":[],"message":"`+textTimeLimit+`"}` {
+				t.Errorf("reply = %s %s", name, parameters)
+			}
+		})
+	}
+}
+
+// Any user can connect, so a client that does nothing must not keep a process.
+func TestSilentClientsAreDropped(t *testing.T) {
+	const limit = 50 * time.Millisecond
+	t.Run("sends nothing", func(t *testing.T) {
+		c := serve(t, t.Context(), &Service{messageLimit: limit})
+		if err := c.wait(); err == nil || !strings.Contains(err.Error(), "no complete varlink message") {
+			t.Errorf("Serve = %v", err)
+		}
+	})
+	t.Run("sends a part again and again", func(t *testing.T) {
+		c := serve(t, t.Context(), &Service{messageLimit: limit})
+		go func() {
+			for {
+				if _, err := c.conn.Write([]byte("a")); err != nil {
+					return
+				}
+				time.Sleep(limit / 10)
+			}
+		}()
+		if err := c.wait(); err == nil || !strings.Contains(err.Error(), "no complete varlink message") {
+			t.Errorf("Serve = %v", err)
+		}
+	})
+	t.Run("does not read", func(t *testing.T) {
+		// The client sends calls until its own buffer is full, so only the
+		// limit on the reply can end the service.
+		c := serve(t, t.Context(), &Service{messageLimit: limit})
+		go func() {
+			for {
+				if _, err := c.conn.Write([]byte(`{"method":"org.varlink.service.GetInfo"}` + "\x00")); err != nil {
+					return
+				}
+			}
+		}()
+		if err := c.wait(); err == nil || !strings.Contains(err.Error(), "did not take the reply") {
+			t.Errorf("Serve = %v", err)
+		}
+	})
+	t.Run("may wait longer for the update", func(t *testing.T) {
+		c := serve(t, t.Context(), &Service{messageLimit: limit, authorize: allow, Update: func(context.Context) ([]updex.UpdateFeaturesResult, error) {
+			time.Sleep(3 * limit)
+			return nil, nil
+		}})
+		c.send(updateCall)
+		if name, _ := c.receive(); name != "" {
+			t.Errorf("reply = %s", name)
+		}
+	})
+}
+
+// polkit's yes and the end of the connection can come together. The socket
+// itself decides, not a watcher that may still sleep.
+func TestClientLeavesTogetherWithThePermission(t *testing.T) {
+	for range 200 {
+		var c *testClient
+		ready := make(chan struct{})
+		c = serve(t, t.Context(), &Service{authorize: func(context.Context, *peer, bool) error {
+			<-ready
+			_ = c.conn.Close()
+			return nil
+		}})
+		c.send(updateCall)
+		close(ready)
+		if err := c.wait(); err != nil {
+			t.Fatalf("Serve = %v", err)
+		}
+		if t.Failed() {
+			return
+		}
 	}
 }
 

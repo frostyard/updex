@@ -7,6 +7,7 @@ package varlinkservice
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	_ "embed"
 	"encoding/json"
@@ -15,10 +16,10 @@ import (
 	"io"
 	"log"
 	"net"
+	"os"
 	"strings"
 	"time"
 
-	"github.com/frostyard/updex/v2/sysext"
 	"github.com/frostyard/updex/v2/updex"
 )
 
@@ -45,6 +46,10 @@ const (
 	// updateTimeout bounds an update. It starts when polkit has given
 	// permission, so the time a person needs for the password does not count.
 	updateTimeout = 5 * time.Minute
+
+	// messageTimeout bounds the wait for a complete call and for the client
+	// to take a reply. Without it, any user could keep root processes.
+	messageTimeout = 30 * time.Second
 )
 
 //go:embed org.frostyard.Updex.varlink
@@ -68,6 +73,9 @@ type Service struct {
 	// identify returns the process at the other end. A nil field means
 	// identifyPeer.
 	identify func(conn *net.UnixConn) (*peer, error)
+	// updateLimit and messageLimit replace updateTimeout and messageTimeout
+	// in tests.
+	updateLimit, messageLimit time.Duration
 }
 
 type call struct {
@@ -88,7 +96,9 @@ type updateReply struct {
 	Message  string                       `json:"message,omitempty"`
 }
 
-// Serve answers calls until the client closes the connection or ctx ends.
+// Serve answers calls until the client closes the connection or ctx ends. It
+// gives up on a client that does not send a complete call, or does not take
+// its reply, within messageTimeout.
 func (s *Service) Serve(ctx context.Context, conn *net.UnixConn) error {
 	// Only a pending read is interrupted: a started update gets ctx itself.
 	stop := context.AfterFunc(ctx, func() { _ = conn.SetReadDeadline(time.Now()) })
@@ -98,8 +108,13 @@ func (s *Service) Serve(ctx context.Context, conn *net.UnixConn) error {
 	if err != nil {
 		return err
 	}
+	limit := cmp.Or(s.messageLimit, messageTimeout)
 	requests := bufio.NewReaderSize(conn, maxMessage)
 	for {
+		_ = conn.SetReadDeadline(time.Now().Add(limit))
+		if ctx.Err() != nil { // the line above may have undone the interruption
+			return nil
+		}
 		request, err := requests.ReadSlice(0)
 		switch {
 		case ctx.Err() != nil:
@@ -108,6 +123,8 @@ func (s *Service) Serve(ctx context.Context, conn *net.UnixConn) error {
 			return nil
 		case errors.Is(err, bufio.ErrBufferFull):
 			return fmt.Errorf("varlink message is longer than %d bytes", maxMessage)
+		case errors.Is(err, os.ErrDeadlineExceeded):
+			return fmt.Errorf("the client sent no complete varlink message for %v", limit)
 		case err != nil:
 			return fmt.Errorf("read varlink message: %w", err)
 		}
@@ -127,7 +144,12 @@ func (s *Service) Serve(ctx context.Context, conn *net.UnixConn) error {
 		if err != nil {
 			return fmt.Errorf("encode varlink reply: %w", err)
 		}
-		if _, err := conn.Write(append(data, 0)); err != nil {
+		_ = conn.SetWriteDeadline(time.Now().Add(limit))
+		_, err = conn.Write(append(data, 0))
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			return fmt.Errorf("the client did not take the reply for %v", limit)
+		}
+		if err != nil {
 			s.Log.Printf("The client left before it got the reply")
 			return nil
 		}
@@ -207,13 +229,14 @@ func (s *Service) updateFeatures(ctx context.Context, conn *net.UnixConn, gone <
 	if invalid != nil {
 		return invalid
 	}
-	if err := s.permit(ctx, conn, gone, interactive); err != nil {
-		select {
-		case <-gone:
-			s.Log.Printf("The client left before permission was given; nothing was changed")
-			return nil
-		default:
-		}
+	err := s.permit(ctx, conn, gone, interactive)
+	// The client can leave while its permission arrives. Ask the socket: the
+	// watcher that closes gone can be late.
+	if hungUp(conn) {
+		s.Log.Printf("The client left before the update started; nothing was changed")
+		return nil
+	}
+	if err != nil {
 		if ctx.Err() != nil {
 			s.Log.Printf("Stopped before permission was given; nothing was changed")
 			return nil
@@ -227,26 +250,30 @@ func (s *Service) updateFeatures(ctx context.Context, conn *net.UnixConn, gone <
 
 	// From here the connection no longer matters: an update that has started
 	// ends by itself.
-	ctx, cancel := context.WithTimeout(ctx, updateTimeout)
+	s.Log.Printf("Permission given, the update starts")
+	ctx, cancel := context.WithTimeout(ctx, cmp.Or(s.updateLimit, updateTimeout))
 	defer cancel()
 	results, err := s.Update(ctx)
-	if results == nil {
-		results = []updex.UpdateFeaturesResult{}
-	}
+	features := publicResults(results)
 	switch {
-	case err == nil:
-		s.Log.Printf("Update finished (%d enabled features)", len(results))
-		return &reply{Parameters: updateReply{Features: results}}
 	case errors.Is(err, updex.ErrBusy):
 		s.Log.Printf("Nothing was changed: %v", err)
 		return &reply{Error: errOperationInProgress, Parameters: struct{}{}}
-	case errors.Is(err, sysext.ErrActivationIncomplete):
-		s.Log.Printf("Update finished, a restart completes its activation: %v", err)
-		return &reply{Error: errActivationIncomplete, Parameters: updateReply{Features: results, Message: err.Error()}}
-	default:
-		s.Log.Printf("Update failed: %v", err)
-		return &reply{Error: errUpdateFailed, Parameters: updateReply{Features: results, Message: err.Error()}}
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		// Also without an error: more than the limit is never a success.
+		s.Log.Printf("Update failed, it took longer than its time limit: %v", err)
+		return &reply{Error: errUpdateFailed, Parameters: updateReply{Features: features, Message: textTimeLimit}}
+	case err == nil:
+		s.Log.Printf("Update finished (%d features)", len(results))
+		return &reply{Parameters: updateReply{Features: features}}
 	}
+	name, message := failure(results, err)
+	if name == errActivationIncomplete {
+		s.Log.Printf("Update finished, a restart completes its activation: %v", err)
+	} else {
+		s.Log.Printf("Update failed: %v", err)
+	}
+	return &reply{Error: name, Parameters: updateReply{Features: features, Message: message}}
 }
 
 // permit returns nil when the peer may update: it is root, or polkit allows
@@ -280,12 +307,5 @@ func (s *Service) permit(ctx context.Context, conn *net.UnixConn, gone <-chan st
 			return err
 		}
 	}
-	// The client can leave between the answer and this line.
-	select {
-	case <-gone:
-		return errors.New("the client left")
-	default:
-	}
-	s.Log.Printf("Permission given, the update starts")
 	return nil
 }
