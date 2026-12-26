@@ -77,6 +77,7 @@ func newSuiteFixtureTransfer(t *testing.T, osRelease string, staged []string, li
 	}
 	f.client = NewClient(ClientConfig{
 		SysextRunner: f.runner,
+		BootcRunner:  bootcNotInstalled(),
 		Progress:     reporter.NewTextReporter(f.out),
 		Paths: RuntimePaths{
 			DefinitionRoots:   []string{root},

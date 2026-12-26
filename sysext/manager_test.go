@@ -1284,14 +1284,16 @@ func TestVacuumWithProtectsLinkedAndMergedVersions(t *testing.T) {
 			wantRemoved: []string{"1.0.0"},
 		},
 		{
-			name:     "merged image with unknown version protects nothing",
+			name:     "one names-only hierarchy keeps all candidates despite a known merge in another",
 			versions: []string{"1.0.0", "2.0.0", "3.0.0"},
 			setup: func(t *testing.T, f *fixture) {
 				linkVersion(t, *f, "3.0.0")
-				writeMergedStateFile(t, f.paths.Hierarchies[0], "extensions", "myext\n")
+				merged(t, *f, "2.0.0")
+				otherHierarchy := t.TempDir()
+				writeMergedStateFile(t, otherHierarchy, "extensions", "myext\n")
+				f.paths.Hierarchies = append(f.paths.Hierarchies, otherHierarchy)
 			},
-			wantKept:    []string{"3.0.0", "2.0.0"},
-			wantRemoved: []string{"1.0.0"},
+			wantKept: []string{"3.0.0", "2.0.0", "1.0.0"},
 		},
 		{
 			name:         "ProtectVersion is kept",

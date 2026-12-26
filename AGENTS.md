@@ -283,8 +283,10 @@ Rules that a change must keep:
 - **Vacuum.** Read [overview — Retention](docs/design/overview.md#retention-vacuum)
   before you change it. Never call the compatibility
   wrappers (`Vacuum`, `VacuumAt`, `PlanVacuumAfterInstallAt`) from SDK code:
-  they know neither the link nor the merged state. Keep the empty-specifier `ProtectVersion=` guard in
-  `planVacuum`, not in a caller.
+  they know neither the link nor the merged state. Names-only merge metadata
+  protects every candidate for that extension, including the running suite;
+  the current link cannot identify a past merge. Keep the empty-specifier
+  `ProtectVersion=` guard in `planVacuum`, not in a caller.
 - **Other suites (#512).** A guard recognizes every suite its removal can
   match. Keeping other-suite images while a feature is merged on systemd older
   than 258 is the accepted design, not a gap; decide per extension, never from

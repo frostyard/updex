@@ -477,7 +477,7 @@ Version candidates extracted from the manifest are deduplicated in a set and ret
 
 ## Retention and Active Versions
 
-`InstancesMax` controls how many installed versions are normally retained. The vacuum that `updex features update` (and `features enable --now`) runs after a feature's links succeeded always keeps, besides the newest `InstancesMax` versions: the version that the sysext link `/var/lib/extensions/<component>.<ext>` names (linked), the version merged now (read from the `.systemd-sysext` metadata of the merged hierarchies, ADR-0015), `ProtectVersion`, the version a rollback record rejected for the transfer while the record exists (`/var/lib/updex/rollback/<feature>`, see `updex features rollback`), and a legacy active version pointed to by `CurrentSymlink`. They are kept in addition to the newest `InstancesMax` versions (one that is among the newest counts as one of them), so a host that has linked a new revision but still runs an older one keeps up to `InstancesMax` + 1 images per transfer until its next reboot. If updex cannot read the link or the merged state, it deletes nothing and warns. If `ProtectVersion=` has an empty specifier (see [Systemd Specifiers](#systemd-specifiers)), the vacuum of that transfer deletes nothing and warns (`…; nothing was removed`). `ProtectVersion=` does not apply to `features disable --now`, which removes every version on purpose. If `InstancesMax <= 0`, vacuum falls back to the default of `2`.
+`InstancesMax` controls how many installed versions are normally retained. The vacuum that `updex features update` (and `features enable --now`) runs after a feature's links succeeded always keeps, besides the newest `InstancesMax` versions: the version that the sysext link `/var/lib/extensions/<component>.<ext>` names (linked), the version merged now (read from the `.systemd-sysext` metadata of the merged hierarchies, ADR-0015), `ProtectVersion`, the version a rollback record rejected for the transfer while the record exists (`/var/lib/updex/rollback/<feature>`, see `updex features rollback`), and a legacy active version pointed to by `CurrentSymlink`. They are kept in addition to the newest `InstancesMax` versions (one that is among the newest counts as one of them). If updex cannot read the link or the merged state, it deletes nothing and warns. If `ProtectVersion=` has an empty specifier (see [Systemd Specifiers](#systemd-specifiers)), the vacuum of that transfer deletes nothing and warns (`…; nothing was removed`). `ProtectVersion=` does not apply to `features disable --now`, which removes every version on purpose. If `InstancesMax <= 0`, vacuum falls back to the default of `2`.
 
 Other-suite images (a target pattern with `%w`, see
 [`%w` and images of other suites](#w-and-images-of-other-suites)) do not count
@@ -491,18 +491,14 @@ regular files count. It reads the link, the `CurrentSymlink` and the merged
 state before it deletes anything, and deletes nothing when it cannot read them.
 When the merged state names the extension `<component>` but gives it no image
 file of the transfer (systemd older than 258 writes only the extension name to
-`extensions`), it keeps every image of the other suites; another merged
-extension whose name happens to match the pattern does not change that. `features disable --now` removes the images of every
-suite (a match only by the suite wildcard is removed only when it is a regular
-file), and requires `--force` when an image of any suite is active.
-
-This rule for systemd older than 258 is the accepted design, not a gap: the
-merged-state metadata there names only the extension, so while the feature is
-merged the vacuum cannot tell which image is in use and keeps every image of
-the other suites (`VacuumReport.OtherSuiteMergedUnknown`; it fails closed).
-`features disable --now --force` still removes them. A Debian forky host
-(systemd 262) gets the full cleanup; a Debian trixie host (systemd 257) keeps
-the other-suite images while the feature is merged.
+`extensions`), it keeps every staged image of that transfer regardless of
+suite, even beyond `InstancesMax`. Another merged extension whose name happens
+to match the pattern does not change that. When there are other-suite images,
+this sets `VacuumReport.OtherSuiteMergedUnknown`. Normal cleanup applies when
+the merged image is known or the extension is not merged. `features disable
+--now` removes the images of every suite (a match only by the suite wildcard
+is removed only when it is a regular file), and requires `--force` when an
+image of any suite is active.
 
 Dry-run updates call `sysext.PlanVacuumWithReport` (`PlanVacuumWith` plus the other-suite images) with the would-install version as the active-version override, which lets the SDK report `RemovedVersions` and `RemovedOtherSuiteImages` without touching disk. Real installs call `sysext.VacuumWith`, so the update result currently does not include removed-version details for non-dry-run runs.
 

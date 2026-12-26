@@ -267,6 +267,36 @@ func TestUpdateFeatures_SuiteSwitchKeepsOtherActivationsForNextBoot(t *testing.T
 	}
 }
 
+// ADR-0021 gates the refresh on changes outside this run, even when the
+// names-only merge record can't confirm a pending update for human display.
+func TestUpdateFeatures_SuiteSwitchWaitsForUnknownOtherMerge(t *testing.T) {
+	f := newSuiteFixture(t, forky, []string{"foo_1.0_13.raw"}, "foo_1.0_13.raw")
+	f.server.publish("2.0_14")
+	f.addBar(t, []string{"bar_1.0.raw", "bar_2.0.raw"}, "bar_2.0.raw", "")
+	writeNamesOnlyMergedState(t, f.hierarchy, "bar")
+
+	results, err := f.client.UpdateFeatures(t.Context(), UpdateFeaturesOptions{SuiteSwitchOnly: true})
+	if err != nil {
+		t.Fatalf("UpdateFeatures(SuiteSwitchOnly): %v", err)
+	}
+	if got := f.link(t); got != "foo_2.0_14.raw" {
+		t.Errorf("foo link = %q, want foo_2.0_14.raw", got)
+	}
+	if got := f.barLink(t); got != "bar_2.0.raw" {
+		t.Errorf("bar link = %q, want it unchanged at bar_2.0.raw", got)
+	}
+	if f.runner.refreshes != 0 {
+		t.Errorf("refreshes = %d, want 0: bar may still be running 1.0", f.runner.refreshes)
+	}
+	if len(results) != 1 || results[0].Feature != "grp" || results[0].RefreshSkipped == "" {
+		t.Errorf("results = %+v, want only grp with a refresh-skip reason", results)
+	}
+	rec, _ := readLastRun(t, f.lastRun)
+	if rec.Refresh != "skipped" {
+		t.Errorf("last-run refresh = %q, want skipped", rec.Refresh)
+	}
+}
+
 // The scan before the lock is a fast path only: the run selects again under
 // the lock. When another operation linked the running suite's image between
 // both scans, the run downloads, links and refreshes nothing and writes no

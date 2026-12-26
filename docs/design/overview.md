@@ -887,13 +887,16 @@ calls the compatibility wrappers. After a feature's links succeeded, `sysext.Vac
 reports the other-suite images) keeps, for
 each transfer: the version that the sysext link `<SysextLinkDir>/<link name>`
 names (`LinkedVersionAt`); the version merged now, read from the hierarchy
-metadata (`mergedVersionInHierarchy`, ADR-0015, over the client's
-`sysextHierarchies`; `UnknownVersion` protects nothing); `ProtectVersion=`;
+metadata (`readVacuumMergedState`, ADR-0015, over the client's
+`sysextHierarchies`); `ProtectVersion=`;
 `VacuumPaths.ProtectVersions` (Phase 4 passes the rejected rollback version
 here); the legacy `CurrentSymlink` target; and the newest `InstancesMax`
 (default 2) versions. Protected versions are kept in addition to the newest
-`InstancesMax` (one among the newest counts as one of them), so a host that has linked a new revision but still runs an older one
-keeps up to 3 images per transfer. A dangling link protects nothing. The
+`InstancesMax` (one among the newest counts as one of them). If any hierarchy
+names the extension without identifying its image, real and planned vacuums
+keep every staged candidate for that transfer. A link moved after the merge,
+or a known image in a different hierarchy, cannot resolve that uncertainty.
+A dangling link protects nothing. The
 protected set is read before anything is deleted; a failure to read the link
 or the merged state fails the vacuum with every image still on disk, and
 `installTransfers` warns (`vacuum failed for <component>: …`) instead of
@@ -921,28 +924,27 @@ NUL byte that no file name and no config text can hold; parsed only by
 `version.ParseAnySuitePattern`, whose suite group excludes `_` and whose `@v`
 excludes `_`). An image that an any-suite pattern matches and no current
 pattern matches is an other-suite image (`otherSuiteImage`, regular files
-only). The vacuum keeps the running suite's rule unchanged and, for each other
-suite value, keeps the newest version and removes the older ones: a switch back
-relinks without a download, and the disk use stays bounded. It never removes
-the other-suite image the link points to (by base name), one the merged-state
-`origin`/`extensions` names, or a legacy `CurrentSymlink` target; it reads them
-(`otherSuiteProtected`) before it deletes anything and fails closed like
-`protectedVersions` (a `CurrentSymlink` that cannot be inspected is an error;
+only). The vacuum normally keeps the newest version per other suite value and
+removes the older ones, so a switch back relinks without a download. It never
+removes the other-suite image the link points to (by base name), one the
+merged-state `origin`/`extensions` names, or a legacy `CurrentSymlink` target;
+it reads them (`protectOtherSuiteLinks` and `readVacuumMergedState`) before it
+deletes anything and fails closed (a `CurrentSymlink` that cannot be inspected is an error;
 only an absent path or a non-symlink is skipped). The decision is per
 extension: when a hierarchy's metadata names the extension `<component>` (an
 `origin` key, or the bare name in the `extensions` list, which is all that
 older systemd writes) and `origin` gives that same key no path whose base name
 is an image of the transfer, the merged image could be any of them. Another
 entry never resolves it, even one that matches the pattern
-(`foo_bar_9.0_14_x86-64` matches `foo_@v_14_x86-64.raw`). Then the vacuum keeps every other-suite image and sets
-`VacuumReport.OtherSuiteMergedUnknown`, and `installTransfers` prints
-`Kept every other-suite image of <component>: …`. This is the accepted design
-(#515): on systemd older than 258 the metadata names only the extension, so
-while a feature is merged its other-suite images stay (fail closed), and
-`features disable --now --force` still removes them. A Debian forky host
-(systemd 262) gets the full cleanup; a Debian trixie host (systemd 257) keeps
-the other-suite images while the feature is merged. The running suite's rule
-does not change. `VacuumWithReport`/`PlanVacuumWithReport` return the
+(`foo_bar_9.0_14_x86-64` matches `foo_@v_14_x86-64.raw`). Then the vacuum keeps
+all staged images of the transfer across suites. If there are other-suite
+images, it sets `VacuumReport.OtherSuiteMergedUnknown` and `installTransfers`
+prints `Kept every other-suite image of <component>: …`. On systemd older
+than 258 the names-only format can make this the usual case for a merged
+extension, so disk usage can grow past `InstancesMax`. A known image of another
+suite does not prevent normal cleanup of the running suite. `features disable
+--now --force` can still remove images of every suite.
+`VacuumWithReport`/`PlanVacuumWithReport` return the
 other-suite lists (`VacuumReport`); `installTransfers` prints each removal and
 the dry run fills `UpdateResult.RemovedOtherSuiteImages`.
 `RemoveAllVersionsAt` (`features disable --now`) also removes every other-suite
@@ -952,7 +954,7 @@ every suite that removal matches: after `GetActiveVersionWith`,
 the same signals (`CurrentSymlink`, `origin` path, a versioned name in the
 `extensions` list, `/run/extensions`), and one it finds needs `--force`
 (`<component> (image <file> of another suite)`). A transfer without
-`%w` has no any-suite pattern, reads nothing more and behaves as before.
+`%w` has no other-suite images to check.
 
 ### Rollback (ADR-0016)
 

@@ -427,9 +427,13 @@ blocks these features while an update is staged, until the reboot into it.
 
 After the links succeeded, `features update`
 removes old images but keeps, per transfer, the linked version, the merged
-version and `ProtectVersion=` as well as the newest `InstancesMax` versions; a
-host that linked a new revision but has not rebooted keeps up to 3 images per
-transfer. For a transfer that selects its suite with `%w` (os-release
+version and `ProtectVersion=` as well as the newest `InstancesMax` versions.
+When the merged state names the extension but does not identify its image
+file, the vacuum keeps every staged image of that transfer, including images
+of the running suite. The current link may have moved since the merge. On
+Debian trixie (systemd 257), this can exceed `InstancesMax` while the extension
+is merged. Normal cleanup applies when the merged image is known or the
+extension is not merged. For a transfer that selects its suite with `%w` (os-release
 `VERSION_ID`), the images of other suites (for example the trixie images on a
 host that switched to forky) keep only the newest version of each other suite,
 so a switch back can link it without a download; the image the link points to
@@ -437,14 +441,10 @@ and a merged image are always kept. A real run prints
 `Removed other-suite image <file> of <component>` for each one it removes; a
 dry run adds `; would remove other-suite images: [...]` to the message (JSON
 `removed_other_suite_images`). When the merged state names the sysext without
-its image file (systemd older than 258 records only the extension name), the
-merged image could be any of them, so every other-suite image stays and a real
-run prints `Kept every other-suite image of <component>: the merged state names
-it without its image file`. That is the accepted design: a Debian trixie host
-(systemd 257) keeps the other-suite images while the feature is merged, and a
-Debian forky host (systemd 262) gets the full cleanup. `features disable --now`
-removes the images of
-every suite, so it also needs `--force` when an image of another suite is
+its image file and other-suite images are present, a real run prints
+`Kept every other-suite image of <component>: the merged state names it without
+its image file`. `features disable --now` removes the images of every suite,
+so it also needs `--force` when an image of another suite is
 active (`Extension <component> (image <file> of another suite) is active`); with
 `--force` it removes them also on systemd older than 258.
 

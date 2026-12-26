@@ -140,6 +140,7 @@ func newFeatureLinkFixtureWithRunner(t *testing.T, runner sysext.SysextRunner, c
 	f.defDir = defDir
 	f.client = NewClient(ClientConfig{
 		SysextRunner: runner,
+		BootcRunner:  bootcNotInstalled(),
 		Progress:     reporter.NewTextReporter(f.out),
 		Paths: RuntimePaths{
 			DefinitionRoots:   []string{root},
@@ -750,6 +751,49 @@ func TestUpdateFeatures_KeepsMergedAndLinkedImages(t *testing.T) {
 	}
 }
 
+// Two timer runs can move the link past InstancesMax without changing what's
+// merged. A names-only record cannot rule out the revision that booted.
+func TestUpdateFeatures_VacuumKeepsPossibleRunningVersion(t *testing.T) {
+	f := newFeatureLinkFixture(t, nil, "alpha")
+	writeNamesOnlyMergedState(t, f.hierarchy, "alpha")
+	if _, err := f.update(); err != nil {
+		t.Fatalf("update to 2.0.0: %v", err)
+	}
+
+	f.servers["alpha"].publish("3.0.0")
+	dry, err := f.client.UpdateFeatures(t.Context(), UpdateFeaturesOptions{DryRun: true, NoRefresh: true})
+	if err != nil {
+		t.Fatalf("plan update to 3.0.0: %v", err)
+	}
+	if removed := resultsByComponent(t, dry)["alpha"].RemovedVersions; len(removed) != 0 {
+		t.Errorf("planned removals = %v, want none while the merged revision is unknown", removed)
+	}
+	if _, err := f.update(); err != nil {
+		t.Fatalf("update to 3.0.0: %v", err)
+	}
+	if got := f.linkTarget("alpha"); got != "alpha_3.0.0.raw" {
+		t.Errorf("link = %s, want alpha_3.0.0.raw", got)
+	}
+	if !f.staged("alpha", "1.0.0") {
+		t.Error("vacuum deleted 1.0.0, which may still be merged")
+	}
+	if _, err := f.client.RollbackFeature(t.Context(), "grp", RollbackFeatureOptions{To: "1.0.0", DryRun: true}); err != nil {
+		t.Errorf("1.0.0 must still be selectable for rollback: %v", err)
+	}
+
+	// After a reboot into 3.0.0 with versioned metadata, cleanup can resume.
+	writeMergedState(t, f.hierarchy, `{"extensions":{"alpha":{"path":"`+filepath.Join(f.targetDir, "alpha_3.0.0.raw")+`"}}}`)
+	f.servers["alpha"].publish("4.0.0")
+	if _, err := f.update(); err != nil {
+		t.Fatalf("update to 4.0.0: %v", err)
+	}
+	for _, v := range []string{"1.0.0", "2.0.0"} {
+		if _, err := os.Stat(filepath.Join(f.targetDir, "alpha_"+v+".raw")); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("expected %s removed now that the merged revision is known, stat error = %v", v, err)
+		}
+	}
+}
+
 // A vacuum that cannot read the merged state deletes nothing and the update
 // still succeeds.
 func TestUpdateFeatures_VacuumFailsClosedOnUnreadableMergedState(t *testing.T) {
@@ -776,6 +820,19 @@ func TestUpdateFeatures_VacuumFailsClosedOnUnreadableMergedState(t *testing.T) {
 	}
 	if !strings.Contains(f.out.String(), "vacuum failed for alpha") {
 		t.Errorf("the vacuum failure must be reported; output:\n%s", f.out.String())
+	}
+}
+
+// Synthetic fixture from systemd v257's sysext.c write_extensions_file:
+// one image name per line, with no origin file. No live merge was run.
+func writeNamesOnlyMergedState(t *testing.T, hierarchy, name string) {
+	t.Helper()
+	dir := filepath.Join(hierarchy, sysext.MergedStateDirName)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "extensions"), []byte(name+"\n"), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }
 
