@@ -38,6 +38,7 @@ const (
 	textMasked           = "The feature is masked on this system. Nothing was changed."
 	textRefreshBlocked   = "The extensions cannot be removed now, because the running system may not be able to run another extension that would become active too. Nothing was changed. Disable the feature without removing its extensions, and restart."
 	textNotSaved         = "The setting of the feature could not be saved. Nothing was changed." + seeLog
+	textNotInEffect      = "The setting of the feature was saved, but it is not in effect, or this could not be checked. Another setting of this system may override it. No extension was installed or removed." + seeLog
 	textInstallTimeLimit = "The feature is enabled, but its extensions could not be installed within 5 minutes. The next update tries again." + seeLog
 	textInstallFailed    = "The feature is enabled, but its extensions could not be installed. The next update tries again." + seeLog
 	textEnableRefresh    = "The feature is enabled and its extensions are installed, but the refresh of the extensions failed. A restart activates them." + seeLog
@@ -46,6 +47,9 @@ const (
 	textRemoveFailed     = "The feature is disabled, but not all of its files could be removed. The extensions of this system are not active until a restart." + seeLog
 	textDisableRefresh   = "The feature is disabled and its extensions are removed, but the refresh failed. Other extensions may not be active until a restart." + seeLog
 	textDisableActivate  = "The feature is disabled and its extensions are removed. The other extensions were merged, but their activation did not finish. A restart may finish it." + seeLog
+
+	textUnlinkFailed  = "The feature is disabled, but the link of an extension, or what is in its place, could not be removed. That extension may still be active, also after a restart." + seeLog
+	textUnlinkRefresh = "The feature is disabled, but the link of an extension, or what is in its place, could not be removed, and the refresh of the extensions did not finish. Extensions of this system may not be active until a restart." + seeLog
 
 	textRefreshError = "the refresh of the extensions failed"
 )
@@ -208,6 +212,8 @@ func changeFailure(done string, result updex.FeatureActionResult, err, limit err
 		return errFeatureChangeFailed, textRefreshBlocked
 	case result.DropIn == "":
 		return errFeatureChangeFailed, textNotSaved
+	case errors.Is(err, updex.ErrSettingNotInEffect):
+		return errFeatureChangeFailed, textNotInEffect
 	case enabled && incomplete:
 		return errFeatureActivationIncomplete, textEnableActivation
 	case enabled && result.RefreshError != "":
@@ -216,6 +222,10 @@ func changeFailure(done string, result updex.FeatureActionResult, err, limit err
 		return errFeatureChangeFailed, textInstallTimeLimit
 	case enabled:
 		return errFeatureChangeFailed, textInstallFailed
+	case errors.Is(err, updex.ErrExtensionNotUnlinked) && result.RefreshError != "":
+		return errFeatureChangeFailed, textUnlinkRefresh
+	case errors.Is(err, updex.ErrExtensionNotUnlinked):
+		return errFeatureChangeFailed, textUnlinkFailed
 	case incomplete:
 		return errFeatureActivationIncomplete, textDisableActivate
 	case result.RefreshError != "":

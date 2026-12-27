@@ -298,7 +298,16 @@ func TestVarlinkChangesAreThoseOfTheCommandLine(t *testing.T) {
 		held               bool // the refresh would activate beta, which the running image cannot run
 		refreshErr         error
 		wantReboot, failed bool
+		admin              string // what a drop-in of the administrator sets
+		staged, noTransfer bool   // the image is on disk without a link; there is no transfer
+		blocked            bool   // a directory with a file in it is in place of the link
 	}{
+		{name: "enable now, already on disk", now: true, staged: true},
+		{name: "enable now, overridden", now: true, admin: "false", failed: true},
+		{name: "enable now, no extensions", now: true, noTransfer: true},
+		{name: "disable now, forced, no extensions", disable: true, now: true, force: true, noTransfer: true},
+		{name: "disable now, overridden", disable: true, now: true, force: true, admin: "true", failed: true},
+		{name: "disable now, link stays", disable: true, now: true, force: true, blocked: true, wantReboot: true, failed: true},
 		{name: "enable"},
 		{name: "enable now", now: true},
 		{name: "enable now, refresh left out", now: true, held: true, wantReboot: true},
@@ -330,6 +339,28 @@ func TestVarlinkChangesAreThoseOfTheCommandLine(t *testing.T) {
 					}
 					delete(merged, "beta")
 					h.merge(t, merged)
+				}
+				if test.staged {
+					if err := os.WriteFile(filepath.Join(h.targetDir, "alpha_2.0.0.raw"), []byte("alpha image 2.0.0"), 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if test.noTransfer {
+					if err := os.Remove(filepath.Join(h.configDir, "alpha.transfer")); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if test.admin != "" {
+					dir := filepath.Join(h.configDir, "alpha.feature.d")
+					if err := errors.Join(os.MkdirAll(dir, 0o755), os.WriteFile(filepath.Join(dir, "99-admin.conf"), []byte("[Feature]\nEnabled="+test.admin+"\n"), 0o644)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if test.blocked {
+					link := filepath.Join(h.linkDir, "alpha.raw")
+					if err := errors.Join(os.Remove(link), os.MkdirAll(filepath.Join(link, "x"), 0o755)); err != nil {
+						t.Fatal(err)
+					}
 				}
 				osRelease, root := filepath.Join(t.TempDir(), "os-release"), t.TempDir()
 				if err := os.WriteFile(osRelease, []byte("ID=snow\nIMAGE_VERSION=20261001000000\n"), 0o644); err != nil {
@@ -388,7 +419,7 @@ func TestVarlinkChangesAreThoseOfTheCommandLine(t *testing.T) {
 				}
 				text := fmt.Sprintf("%s\nsetting %q\nimages %q\nunmerge %v refresh %v link %v\nerror %v",
 					data, setting, images, runner.UnmergeCalled, runner.RefreshCalled, runner.LinkToSysextCalled, err)
-				return strings.NewReplacer(root, "ROOT", h.targetDir, "IMAGES").Replace(text), result.RebootRequired, err
+				return strings.NewReplacer(root, "ROOT", h.targetDir, "IMAGES", h.linkDir, "LINKS").Replace(text), result.RebootRequired, err
 			}
 
 			command, reboot, err := run(false)

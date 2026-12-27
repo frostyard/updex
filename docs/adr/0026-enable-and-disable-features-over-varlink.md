@@ -38,6 +38,9 @@ sentence that there is one method without names and options. The contract is
   an operation can fail with a part of it done. `drop_in` in the result says
   whether the setting was saved, and the other fields say what else was done.
   `ExtensionsActive` has its own name, because a client can offer `force` then.
+- **Success means that it is so.** A saved setting that a drop-in of the
+  administrator overrides, and an extension link that could not be removed, are
+  errors. The SDK decides this, so the command line reports the same.
 - **The SDK says whether a restart is needed.** `FeatureActionResult` gets
   `RebootRequired`, also in the JSON of the command line, so no client has to
   read a text for people. The refusals become errors that `errors.Is` finds.

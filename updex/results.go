@@ -350,6 +350,10 @@ type FeatureActionResult struct {
 	DownloadedFiles   []string `json:"downloaded_files,omitzero"`
 	DryRun            bool     `json:"dry_run,omitempty"`
 	Unmerged          bool     `json:"unmerged,omitempty"`
+	// LinkedFiles lists, for an enable with Now, the images that were already
+	// on disk and are linked now, as component@version. DownloadedFiles has the
+	// new ones.
+	LinkedFiles []string `json:"linked_files,omitzero"`
 	// NotLinked lists, for an enable with Now, the images that were
 	// downloaded but not linked because they need a newer base image than the
 	// one that boots next (ADR-0016): "<component> of feature <name> needs
@@ -387,9 +391,10 @@ type FeatureActionResult struct {
 	RefreshSkipped string `json:"refresh_skipped,omitempty"`
 	// RebootRequired reports that what the action did takes effect only after
 	// a reboot: the refresh failed, was skipped, or did not follow a new link
-	// or an unmerge, or a disable with Now and Force has removed extensions.
-	// It is also set when the unmerge failed, because the merge state is then
-	// not known. A dry run never sets it.
+	// or an unmerge, or a disable with Now and Force has removed extensions
+	// that were active or may have been. It is also set when the unmerge
+	// failed, because the merge state is then not known. A dry run never sets
+	// it.
 	RebootRequired bool `json:"reboot_required,omitempty"`
 	// ErrorClass is the class of the failed installation of an enable with
 	// Now, one of the error_class values of the last-run record. It is empty

@@ -83,6 +83,9 @@ type FeatureChange (
   removed_files: ?[]string,
   # The images that were downloaded, as component@version.
   downloaded_files: ?[]string,
+  # The images that were already on the disk and are linked now, as
+  # component@version.
+  linked_files: ?[]string,
   # Never set here: this interface has no dry run.
   dry_run: ?bool,
   # All extensions of the system were unmerged for the removal. The refresh
@@ -177,7 +180,9 @@ error FeatureActivationIncomplete (
 )
 
 # The feature was not enabled or disabled, or not everything that was asked for
-# is done. result says what was done: without drop_in, nothing was changed.
+# is done. result says what was done: without drop_in, nothing was changed. The
+# setting can be saved in drop_in and have no effect, because another setting of
+# the system overrides it.
 # message is a fixed text for people, and the system log has the details.
 error FeatureChangeFailed (
   result: FeatureChange,

@@ -802,13 +802,15 @@ func (c *Client) CatalogRemove(ctx context.Context, name string, opts CatalogRem
 		DryRun:    opts.DryRun,
 	}
 
+	// The definitions go away, so a setting that overrides the saved one does
+	// not matter here.
 	disableResult, err := c.disableFeature(ctx, name, DisableFeatureOptions{
 		Now:       true,
 		Force:     opts.Force,
 		DryRun:    opts.DryRun,
 		NoRefresh: opts.NoRefresh,
 		Component: repo.Component,
-	})
+	}, false)
 	result.Disable = disableResult
 	if err != nil {
 		return result, err

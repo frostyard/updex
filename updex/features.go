@@ -221,6 +221,18 @@ var (
 	ErrRefreshBlocked = errors.New("the refresh is not safe")
 )
 
+// ErrSettingNotInEffect reports that EnableFeature or DisableFeature saved the
+// setting, but that the feature does not have it, because a later drop-in of
+// the system overrides it, or that this could not be checked. Nothing was
+// installed or removed.
+var ErrSettingNotInEffect = errors.New("the saved setting is not in effect")
+
+// ErrExtensionNotUnlinked reports that DisableFeature with Now could not remove
+// the systemd-sysext link of an extension, or what is in its place, so that the
+// extension can still be merged. Its images and the other extensions of the
+// feature were removed.
+var ErrExtensionNotUnlinked = errors.New("an extension could not be unlinked")
+
 // refusal is an error with its own text that errors.Is finds as reason.
 type refusal struct {
 	text   string
@@ -334,6 +346,34 @@ func (c *Client) writeFeatureDropIn(f *config.Feature, enabled bool, dryRun bool
 	return dropInFile, nil
 }
 
+// checkSetting reads the definitions again after writeFeatureDropIn and fails
+// when the feature does not have the state that was saved in result.DropIn: a
+// drop-in that sorts later wins. A ClientConfig.Definitions directory is read
+// without the system's drop-ins, so there is nothing to check then.
+func (c *Client) checkSetting(result *FeatureActionResult, component string, enabled bool) error {
+	if c.config.Definitions != "" {
+		return nil
+	}
+	var features []*config.Feature
+	var err error
+	if component != "" {
+		features, err = config.LoadComponentFeaturesIn(component, c.paths.definitionRoots)
+	} else {
+		features, _, err = config.LoadAllFeaturesIn("", c.paths.definitionRoots)
+	}
+	if err != nil {
+		return fmt.Errorf("%w: cannot check %s: %w", ErrSettingNotInEffect, result.DropIn, err)
+	}
+	if config.IsFeatureEnabled(features, result.Feature) == enabled {
+		return nil
+	}
+	state := "disabled"
+	if !enabled {
+		state = "enabled"
+	}
+	return refuse(ErrSettingNotInEffect, "feature '%s' is still %s: another drop-in of the feature overrides %s", result.Feature, state, result.DropIn)
+}
+
 // EnableFeature enables a feature by creating a drop-in configuration file.
 // Except in a dry run it holds the operation lock; when another updex
 // operation holds it, EnableFeature changes nothing and returns an error that
@@ -398,6 +438,22 @@ func (c *Client) enableFeature(ctx context.Context, name string, opts EnableFeat
 		result.DropIn = dropInFile
 	}
 
+	if !opts.DryRun {
+		if err := c.checkSetting(result, opts.Component, true); err != nil {
+			result.Error = err.Error()
+			c.warn("%s", result.Error)
+			return result, err
+		}
+	}
+
+	// installed counts the images that were linked before, and noExtensions
+	// says that there is none to install.
+	var installed int
+	var noExtensions bool
+
+	// held collects why a rollback keeps a transfer as it is.
+	var held []string
+
 	// notLinked collects why an image was downloaded but not linked: it needs
 	// a newer base image than the one that boots next (ADR-0016).
 	var notLinked []string
@@ -417,6 +473,7 @@ func (c *Client) enableFeature(ctx context.Context, name string, opts EnableFeat
 		}
 
 		if split.associated() == 0 {
+			noExtensions = true
 			c.msg("No transfers associated with this feature")
 		} else if len(featureTransfers) == 0 {
 			c.msg("No active transfers for this feature; nothing to download")
@@ -463,18 +520,22 @@ func (c *Client) enableFeature(ctx context.Context, name string, opts EnableFeat
 							notLinked = append(notLinked, reason)
 						}
 					case in.held:
+						held = append(held, in.transfer.Component+": "+in.heldMessage())
 						c.msg("%s: %s; nothing was downloaded or linked", in.transfer.Component, in.heldMessage())
 					case in.outcome.Downloaded:
 						result.DownloadedFiles = append(result.DownloadedFiles, fmt.Sprintf("%s@%s", in.transfer.Component, in.outcome.Version))
 						result.RebootRequired = true // until the refresh below succeeds
 						c.msg("Downloaded %s version %s", in.transfer.Component, in.outcome.Version)
 					case in.outcome.Relinked:
+						result.LinkedFiles = append(result.LinkedFiles, fmt.Sprintf("%s@%s", in.transfer.Component, in.outcome.Version))
 						result.RebootRequired = true // until the refresh below succeeds
 						c.msg("Linked staged version %s for %s", in.outcome.Version, in.transfer.Component)
 					default:
+						installed++
 						c.msg("Version %s already installed and current for %s", in.outcome.Version, in.transfer.Component)
 					}
 				}
+				result.NotLinked = notLinked
 			}
 
 			// A refresh activates every pending link on the host, not only
@@ -512,9 +573,9 @@ func (c *Client) enableFeature(ctx context.Context, name string, opts EnableFeat
 						result.Error = err.Error()
 						result.RebootRequired = true
 						if errors.Is(err, sysext.ErrActivationIncomplete) {
-							result.NextActionMessage = fmt.Sprintf("Feature '%s' enabled and %d extension(s) downloaded and merged, but activation did not finish (the sysext accounts may be missing); reboot to finish it", name, len(result.DownloadedFiles))
+							result.NextActionMessage = fmt.Sprintf("Feature '%s' enabled%s and merged, but activation did not finish (the sysext accounts may be missing); reboot to finish it", name, installedSummary(result))
 						} else {
-							result.NextActionMessage = fmt.Sprintf("Feature '%s' enabled and %d extension(s) downloaded, but systemd-sysext refresh failed: the merge state is not known; reboot to activate them (a plain 'systemd-sysext refresh' does not create the sysext accounts)", name, len(result.DownloadedFiles))
+							result.NextActionMessage = fmt.Sprintf("Feature '%s' enabled%s, but systemd-sysext refresh failed: the merge state is not known; reboot to activate them (a plain 'systemd-sysext refresh' does not create the sysext accounts)", name, installedSummary(result))
 						}
 						return result, err
 					}
@@ -532,12 +593,18 @@ func (c *Client) enableFeature(ctx context.Context, name string, opts EnableFeat
 		if opts.Now {
 			result.NextActionMessage += " and download extensions"
 		}
-	} else if opts.Now && len(result.DownloadedFiles) > 0 {
-		result.NextActionMessage = fmt.Sprintf("Feature '%s' enabled and %d extension(s) downloaded", name, len(result.DownloadedFiles))
+	} else if opts.Now && len(result.DownloadedFiles)+len(result.LinkedFiles) > 0 {
+		result.NextActionMessage = fmt.Sprintf("Feature '%s' enabled%s", name, installedSummary(result))
+	} else if opts.Now {
+		result.NextActionMessage = fmt.Sprintf("Feature '%s' enabled. Nothing was downloaded or linked", name)
+		if noExtensions {
+			result.NextActionMessage += ": no extensions belong to it"
+		} else if installed > 0 {
+			result.NextActionMessage += fmt.Sprintf(": %d extension(s) were already installed", installed)
+		}
 	} else {
 		result.NextActionMessage = fmt.Sprintf("Feature '%s' enabled. Run 'updex features update' to download extensions.", name)
 	}
-	result.NotLinked = notLinked
 	if len(notLinked) > 0 {
 		result.NextActionMessage += fmt.Sprintf("; not linked, the old links stay: %s", strings.Join(notLinked, ", "))
 	}
@@ -546,17 +613,35 @@ func (c *Client) enableFeature(ctx context.Context, name string, opts EnableFeat
 			// Keep the dry-run text: the links have not moved yet.
 			result.NextActionMessage += fmt.Sprintf("; %s", result.RefreshSkipped)
 		} else {
-			result.NextActionMessage = fmt.Sprintf("Feature '%s' enabled. %s. Reboot to activate it.", name, result.RefreshSkipped)
+			result.NextActionMessage = fmt.Sprintf("Feature '%s' enabled%s. %s. Reboot to activate it.", name, installedSummary(result), result.RefreshSkipped)
 			if len(notLinked) > 0 {
 				result.NextActionMessage += fmt.Sprintf("; not linked, the old links stay: %s", strings.Join(notLinked, ", "))
 			}
 		}
+	}
+	if len(held) > 0 {
+		result.NextActionMessage += fmt.Sprintf("; not updated: %s", strings.Join(held, ", "))
 	}
 	if len(result.Inactive) > 0 {
 		result.NextActionMessage += fmt.Sprintf("; not downloaded, waiting for another feature: %s", inactiveSummary(result.Inactive))
 	}
 
 	return result, nil
+}
+
+// installedSummary says what an enable with Now installed, as the continuation
+// of "Feature 'x' enabled".
+func installedSummary(result *FeatureActionResult) string {
+	downloaded, linked := len(result.DownloadedFiles), len(result.LinkedFiles)
+	switch {
+	case downloaded == 0 && linked == 0:
+		return ""
+	case linked == 0:
+		return fmt.Sprintf(" and %d extension(s) downloaded", downloaded)
+	case downloaded == 0:
+		return fmt.Sprintf(" and %d extension(s) linked that were already on disk", linked)
+	}
+	return fmt.Sprintf(", %d extension(s) downloaded and %d linked that were already on disk", downloaded, linked)
 }
 
 // DisableFeature disables a feature by creating a drop-in configuration file.
@@ -572,12 +657,13 @@ func (c *Client) DisableFeature(ctx context.Context, name string, opts DisableFe
 	}
 	defer release()
 
-	return c.disableFeature(ctx, name, opts)
+	return c.disableFeature(ctx, name, opts, true)
 }
 
 // disableFeature is DisableFeature for a caller that already holds the
-// operation lock.
-func (c *Client) disableFeature(ctx context.Context, name string, opts DisableFeatureOptions) (*FeatureActionResult, error) {
+// operation lock. mustTakeEffect makes a setting that something overrides an
+// error.
+func (c *Client) disableFeature(ctx context.Context, name string, opts DisableFeatureOptions, mustTakeEffect bool) (*FeatureActionResult, error) {
 	c.msg("Disabling %s", name)
 
 	result := &FeatureActionResult{
@@ -617,8 +703,8 @@ func (c *Client) disableFeature(ctx context.Context, name string, opts DisableFe
 	willRemoveFiles := opts.Now
 
 	// Check merge state BEFORE any destructive operations
+	var mergedExtensions []string
 	if willRemoveFiles && len(featureTransfers) > 0 {
-		var mergedExtensions []string
 		for _, t := range featureTransfers {
 			activePaths := sysext.ActiveStatePaths{
 				DefaultDir:       c.paths.sysextLinkDir,
@@ -701,6 +787,21 @@ func (c *Client) disableFeature(ctx context.Context, name string, opts DisableFe
 		result.DropIn = dropInFile
 	}
 
+	if !opts.DryRun && mustTakeEffect {
+		if err := c.checkSetting(result, opts.Component, false); err != nil {
+			result.Error = err.Error()
+			c.warn("%s", result.Error)
+			return result, err
+		}
+	}
+
+	// notUnlinked names the transfers whose link could not be removed, and
+	// unlinkErr says why. The removal and the refresh go on, because the
+	// unmerge has detached every extension of the host, and the action fails
+	// at the end.
+	var notUnlinked []string
+	var unlinkErr error
+
 	// Handle --now (or --remove for backward compat): remove files and unmerge
 	if willRemoveFiles && len(featureTransfers) > 0 {
 		// Read the other pending links before the unmerge: it clears the
@@ -741,7 +842,13 @@ func (c *Client) disableFeature(ctx context.Context, name string, opts DisableFe
 			} else {
 				// Remove the symlink from /var/lib/extensions
 				if err := sysext.UnlinkFromSysextAt(t, c.paths.sysextLinkDir); err != nil {
-					c.warn("failed to unlink %s: %v", t.Component, err)
+					err = fmt.Errorf("failed to unlink %s: %w", t.Component, err)
+					c.warn("%s", err)
+					notUnlinked = append(notUnlinked, t.Component)
+					if unlinkErr == nil {
+						unlinkErr = ErrExtensionNotUnlinked
+					}
+					unlinkErr = fmt.Errorf("%w: %w", unlinkErr, err)
 				}
 
 				// Remove all versions
@@ -749,6 +856,9 @@ func (c *Client) disableFeature(ctx context.Context, name string, opts DisableFe
 				if err != nil {
 					result.RemovedFiles = append(allRemoved, removed...)
 					err = fmt.Errorf("failed to remove files for %s: %w", t.Component, err)
+					if unlinkErr != nil {
+						err = fmt.Errorf("%w; %v", err, unlinkErr)
+					}
 					result.Error = err.Error()
 					c.warn("%s", result.Error)
 					return result, err
@@ -784,16 +894,30 @@ func (c *Client) disableFeature(ctx context.Context, name string, opts DisableFe
 				} else {
 					result.NextActionMessage = fmt.Sprintf("Feature '%s' disabled and %d extension file(s) removed, but systemd-sysext refresh failed after unmerge: the remaining extensions may be unmerged; run 'systemd-sysext refresh' (or reboot) to re-merge them", name, len(result.RemovedFiles))
 				}
+				if unlinkErr != nil {
+					result.NextActionMessage += "." + notUnlinkedAdvice(notUnlinked)
+					err = fmt.Errorf("%w; %w", err, unlinkErr)
+					result.Error = err.Error()
+				}
 				return result, err
 			}
 			result.RebootRequired = false
 		}
 	}
+	if len(mergedExtensions) > 0 && !opts.DryRun {
+		// What runs from the removed extensions stays until the reboot.
+		result.RebootRequired = true
+	}
+	if unlinkErr != nil {
+		result.Error = unlinkErr.Error()
+		result.NextActionMessage = fmt.Sprintf("Feature '%s' disabled and %d extension file(s) removed.", name, len(result.RemovedFiles)) + notUnlinkedAdvice(notUnlinked)
+		return result, unlinkErr
+	}
 
 	result.Success = true
 
 	// Set the next action message based on what was done
-	nothingToRemove := willRemoveFiles && len(featureTransfers) == 0 && len(result.Kept) > 0
+	nothingToRemove := willRemoveFiles && len(featureTransfers) == 0
 	if opts.DryRun {
 		result.NextActionMessage = fmt.Sprintf("Dry run complete. Would disable feature '%s'", name)
 		if willRemoveFiles && !nothingToRemove {
@@ -801,9 +925,8 @@ func (c *Client) disableFeature(ctx context.Context, name string, opts DisableFe
 		}
 	} else if nothingToRemove {
 		result.NextActionMessage = fmt.Sprintf("Feature '%s' disabled. No extension files were removed.", name)
-	} else if willRemoveFiles && opts.Force {
-		result.RebootRequired = true
-		result.NextActionMessage = fmt.Sprintf("Feature '%s' disabled and files removed. Reboot required for changes to take effect.", name)
+	} else if willRemoveFiles && result.RebootRequired {
+		result.NextActionMessage = fmt.Sprintf("Feature '%s' disabled and %d extension file(s) removed. Reboot required for changes to take effect.", name, len(result.RemovedFiles))
 	} else if willRemoveFiles {
 		result.NextActionMessage = fmt.Sprintf("Feature '%s' disabled and %d extension file(s) removed.", name, len(result.RemovedFiles))
 	} else {
@@ -818,6 +941,12 @@ func (c *Client) disableFeature(ctx context.Context, name string, opts DisableFe
 	}
 
 	return result, nil
+}
+
+// notUnlinkedAdvice says what to do about the links that a disable with Now
+// could not remove.
+func notUnlinkedAdvice(components []string) string {
+	return fmt.Sprintf(" The systemd-sysext link of %s could not be removed, so the extension may still be merged, also after a reboot; remove what is there and disable the feature again.", strings.Join(components, ", "))
 }
 
 // ErrRefreshFailed reports that the systemd-sysext refresh at the end of

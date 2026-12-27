@@ -163,6 +163,21 @@ func (h *limitHost) install(active bool) {
 	}
 }
 
+// override adds a drop-in of the administrator, which wins over the setting that
+// updex saves.
+func (h *limitHost) override(enabled string) {
+	h.t.Helper()
+	h.write(filepath.Join(h.definitions, "a.feature.d", "99-admin.conf"), "[Feature]\nEnabled="+enabled+"\n")
+}
+
+// noTransfer leaves the feature a without extensions.
+func noTransfer(h *limitHost) {
+	h.t.Helper()
+	if err := os.Remove(filepath.Join(h.definitions, "a.transfer")); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
 // change makes one call to a service with the real SDK. It checks that polkit
 // is asked once, whatever the call does.
 func (h *limitHost) change(method, options string) (errorName string, reply changeReply, raw, journal string) {
@@ -200,6 +215,7 @@ func (h *limitHost) change(method, options string) (errorName string, reply chan
 // the disk: the setting, the images, the links and the refresh.
 func TestEnableFeatureReportsWhatHappened(t *testing.T) {
 	missing := func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "gone", http.StatusNotFound) }
+	onDisk := func(h *limitHost) { h.write(filepath.Join(h.images, "a_1.raw"), string(plainImage)) }
 	tests := []struct {
 		name, options     string
 		refresh, sysusers string
@@ -208,10 +224,38 @@ func TestEnableFeatureReportsWhatHappened(t *testing.T) {
 
 		wantName, wantMessage, wantCause string
 		wantSaved, wantLinked            bool
-		wantDownloaded                   []string
+		wantNoRequest                    bool
+		wantDownloaded, wantRelinked     []string
 		wantReboot                       bool
+		wantAdvice                       string
 	}{
 		{name: "setting only", wantSaved: true},
+		{
+			name: "already on the disk", options: `,"now":true`, prepare: onDisk,
+			wantSaved: true, wantLinked: true, wantRelinked: []string{"a@1"}, wantAdvice: "Feature 'a' enabled and 1 extension(s) linked that were already on disk",
+		},
+		{
+			name: "already on the disk, refresh fails", options: `,"now":true`, prepare: onDisk, refresh: "exit 1",
+			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textEnableRefresh,
+			wantSaved: true, wantLinked: true, wantRelinked: []string{"a@1"}, wantReboot: true,
+			wantAdvice: "Feature 'a' enabled and 1 extension(s) linked that were already on disk, but systemd-sysext refresh failed",
+		},
+		{
+			name: "already linked", options: `,"now":true`, prepare: func(h *limitHost) { h.install(false) },
+			wantSaved: true, wantLinked: true, wantAdvice: "Feature 'a' enabled. Nothing was downloaded or linked: 1 extension(s) were already installed",
+		},
+		{
+			name: "no extensions", options: `,"now":true`, prepare: noTransfer,
+			wantSaved: true, wantAdvice: "Feature 'a' enabled. Nothing was downloaded or linked: no extensions belong to it",
+		},
+		{
+			name: "overridden", options: `,"now":true`, prepare: func(h *limitHost) { h.override("false") },
+			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textNotInEffect, wantSaved: true, wantNoRequest: true,
+		},
+		{
+			name: "setting only, overridden", prepare: func(h *limitHost) { h.override("false") },
+			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textNotInEffect, wantSaved: true, wantNoRequest: true,
+		},
 		{name: "installed", options: `,"now":true`, wantSaved: true, wantLinked: true, wantDownloaded: []string{"a@1"}},
 		{
 			name: "download fails", options: `,"now":true`, source: missing,
@@ -285,6 +329,9 @@ func TestEnableFeatureReportsWhatHappened(t *testing.T) {
 			if !slices.Equal(result.DownloadedFiles, test.wantDownloaded) || result.RebootRequired != test.wantReboot {
 				t.Errorf("downloaded %v, reboot %v, want %v, %v", result.DownloadedFiles, result.RebootRequired, test.wantDownloaded, test.wantReboot)
 			}
+			if !slices.Equal(result.LinkedFiles, test.wantRelinked) || !strings.HasPrefix(result.NextActionMessage, test.wantAdvice) {
+				t.Errorf("linked_files = %v, next_action_message = %q, want %v, %q", result.LinkedFiles, result.NextActionMessage, test.wantRelinked, test.wantAdvice)
+			}
 			if test.name != "setting cannot be saved" {
 				if saved := h.setting() == "true"; saved != test.wantSaved {
 					t.Errorf("the setting is saved: %v, want %v", saved, test.wantSaved)
@@ -293,7 +340,7 @@ func TestEnableFeatureReportsWhatHappened(t *testing.T) {
 			if (result.DropIn != "") != test.wantSaved || h.linked("a") != test.wantLinked {
 				t.Errorf("drop_in = %q, linked: %v, want %v, %v", result.DropIn, h.linked("a"), test.wantSaved, test.wantLinked)
 			}
-			if test.options == "" && requests.Load() != 0 {
+			if (test.options == "" || test.wantNoRequest) && requests.Load() != 0 {
 				t.Errorf("the setting alone made %d requests", requests.Load())
 			}
 			if test.wantName == "" && test.wantLinked {
@@ -311,6 +358,13 @@ func TestDisableFeatureReportsWhatHappened(t *testing.T) {
 	const now, force = `,"now":true`, `,"now":true,"force":true`
 	// A directory with a file in it, in place of an image, cannot be removed.
 	keepOne := func(h *limitHost) { h.write(filepath.Join(h.images, "a_2.raw", "x"), "") }
+	// The same in place of the link. systemd-sysext merges such a directory.
+	keepLink := func(h *limitHost) {
+		if err := os.Remove(filepath.Join(h.links, "a.raw")); err != nil {
+			h.t.Fatal(err)
+		}
+		h.write(filepath.Join(h.links, "a.raw", "x"), "")
+	}
 	tests := []struct {
 		name, options            string
 		refresh, sysusers        string
@@ -319,7 +373,32 @@ func TestDisableFeatureReportsWhatHappened(t *testing.T) {
 		wantName, wantMessage    string
 		wantSaved, wantRemoved   bool
 		wantUnmerged, wantReboot bool
+		wantAdvice               string
 	}{
+		{name: "not active, but forced", options: force, wantSaved: true, wantRemoved: true, wantUnmerged: true, wantAdvice: "Feature 'a' disabled and 1 extension file(s) removed."},
+		{name: "no extensions", options: now, prepare: noTransfer, wantSaved: true, wantAdvice: "Feature 'a' disabled. No extension files were removed."},
+		{name: "no extensions, but forced", options: force, prepare: noTransfer, wantSaved: true, wantAdvice: "Feature 'a' disabled. No extension files were removed."},
+		{
+			name: "overridden", options: now, prepare: func(h *limitHost) { h.override("true") },
+			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textNotInEffect, wantSaved: true,
+		},
+		{
+			name: "setting only, overridden", prepare: func(h *limitHost) { h.override("true") },
+			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textNotInEffect, wantSaved: true,
+		},
+		{
+			name: "link cannot be removed", options: now, prepare: keepLink,
+			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textUnlinkFailed, wantSaved: true, wantRemoved: true, wantUnmerged: true,
+			wantAdvice: "Feature 'a' disabled and 1 extension file(s) removed. The systemd-sysext link of a could not be removed",
+		},
+		{
+			name: "link cannot be removed, active", options: force, active: true, prepare: keepLink,
+			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textUnlinkFailed, wantSaved: true, wantRemoved: true, wantUnmerged: true, wantReboot: true,
+		},
+		{
+			name: "link cannot be removed, refresh fails", options: now, prepare: keepLink, refresh: `[ "$1" = refresh ] && exit 1`,
+			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textUnlinkRefresh, wantSaved: true, wantRemoved: true, wantUnmerged: true, wantReboot: true,
+		},
 		{name: "setting only", active: true, wantSaved: true},
 		{name: "removed", options: now, wantSaved: true, wantRemoved: true, wantUnmerged: true},
 		{name: "active", options: now, active: true, wantName: "org.frostyard.Updex.ExtensionsActive"},
@@ -385,6 +464,9 @@ func TestDisableFeatureReportsWhatHappened(t *testing.T) {
 			}
 			if result.Unmerged != test.wantUnmerged || result.RebootRequired != test.wantReboot {
 				t.Errorf("unmerged %v, reboot %v, want %v, %v", result.Unmerged, result.RebootRequired, test.wantUnmerged, test.wantReboot)
+			}
+			if !strings.HasPrefix(result.NextActionMessage, test.wantAdvice) {
+				t.Errorf("next_action_message = %q, want %q", result.NextActionMessage, test.wantAdvice)
 			}
 		})
 	}

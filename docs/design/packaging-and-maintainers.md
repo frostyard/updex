@@ -246,8 +246,9 @@ rule.
 An image needs no preset for it: the socket has no `[Install]` section, so
 `systemctl preset-all` does not change it. After an installation on a running
 system, the socket starts at the next boot or with
-`systemctl start updex-varlink.socket`. An administrator turns it off with
-`systemctl mask --now updex-varlink.socket`.
+`systemctl start updex-varlink.socket`. An administrator stops new connections
+with `systemctl mask --now updex-varlink.socket`; instances that already serve a
+connection go on.
 
 The socket starts only with systemd 262 or later; before that it stays off
 without a failure. Two conditions do this: `ConditionVersion=|systemd >= 262`,

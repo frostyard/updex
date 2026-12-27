@@ -943,3 +943,96 @@ func TestRunFeaturesDisable(t *testing.T) {
 		})
 	}
 }
+
+// The text output says what really happened, not what usually happens.
+func TestFeatureCommandsSayWhatHappened(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		disable    bool
+		flags      featureCLIFlags
+		staged     bool
+		prepare    func(t *testing.T, fx *featureCLIFixture, dir string)
+		refreshErr error
+		wantErr    string
+		wantOut    []string
+		wantNoOut  []string
+	}{
+		{
+			name: "enable links an image that is on disk", flags: featureCLIFlags{now: true}, staged: true,
+			wantOut:   []string{"Feature 'testfeature' enabled.\n", "Linked 1 extension(s) that were already on disk:\n  - testext@1.0.0\n"},
+			wantNoOut: []string{"Downloaded", "features update"},
+		},
+		{
+			name: "enable links an image and the refresh fails", flags: featureCLIFlags{now: true}, staged: true, refreshErr: errors.New("exit status 1"),
+			wantErr: "sysext refresh failed",
+			wantOut: []string{"Linked 1 extension(s) that were already on disk:\n", "enabled and 1 extension(s) linked that were already on disk, but systemd-sysext refresh failed"},
+		},
+		{
+			name: "enable is overridden", flags: featureCLIFlags{now: true},
+			prepare: func(t *testing.T, _ *featureCLIFixture, dir string) { overrideFeature(t, dir, "false") },
+			wantErr: "still disabled",
+			wantOut: []string{"Error: feature 'testfeature' is still disabled: another drop-in of the feature overrides "}, wantNoOut: []string{"enabled.\n", "Downloaded"},
+		},
+		{
+			name: "disable is overridden", disable: true, flags: featureCLIFlags{now: true, force: true}, staged: true,
+			prepare: func(t *testing.T, _ *featureCLIFixture, dir string) { overrideFeature(t, dir, "true") },
+			wantErr: "still enabled",
+			wantOut: []string{"Error: feature 'testfeature' is still enabled: another drop-in of the feature overrides "}, wantNoOut: []string{"disabled.\n", "Removed", "Reboot"},
+		},
+		{
+			name: "forced disable without extensions", disable: true, flags: featureCLIFlags{now: true, force: true},
+			prepare: func(t *testing.T, _ *featureCLIFixture, dir string) {
+				if err := os.Remove(filepath.Join(dir, "testext.transfer")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantOut: []string{"Feature 'testfeature' disabled.\n"}, wantNoOut: []string{"Removed", "unmerged", "Reboot"},
+		},
+		{
+			name: "disable leaves a link", disable: true, flags: featureCLIFlags{now: true}, staged: true,
+			prepare: func(t *testing.T, fx *featureCLIFixture, _ string) {
+				if err := os.MkdirAll(filepath.Join(fx.sysextDir, "testext.raw", "x"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantErr: "an extension could not be unlinked",
+			wantOut: []string{"Extensions unmerged.\n", "Removed 1 file(s):\n", "Error: an extension could not be unlinked: failed to unlink testext: ", "The systemd-sysext link of testext could not be removed"},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fx := newFeatureCLIFixture(t)
+			dir := filepath.Join(fx.roots[0], "sysupdate.d")
+			fx.writeDefinitions(t, dir, test.disable)
+			if test.staged {
+				fx.stageInstalled(t, false)
+			}
+			if test.prepare != nil {
+				test.prepare(t, fx, dir)
+			}
+			test.flags.runner = &sysext.MockRunner{RefreshErr: test.refreshErr}
+			setFeatureCLIFlags(t, test.flags)
+			handler := runFeaturesEnable
+			if test.disable {
+				handler = runFeaturesDisable
+			}
+			out, err := runFeatureHandler(t, handler, "testfeature")
+			if (err != nil) != (test.wantErr != "") || err != nil && !strings.Contains(err.Error(), test.wantErr) {
+				t.Errorf("error = %v, want %q", err, test.wantErr)
+			}
+			assertContains(t, out, test.wantOut...)
+			assertNotContains(t, out, test.wantNoOut...)
+		})
+	}
+}
+
+// overrideFeature adds a drop-in of the administrator that wins over updex's own.
+func overrideFeature(t *testing.T, dir, enabled string) {
+	t.Helper()
+	path := filepath.Join(dir, "testfeature.feature.d", "99-admin.conf")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("[Feature]\nEnabled="+enabled+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}

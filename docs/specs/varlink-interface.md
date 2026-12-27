@@ -88,10 +88,11 @@ What a client can tell the user:
 | Question | Answer |
 | --- | --- |
 | Was the setting saved? | Yes when `drop_in` is there. Without it, nothing was changed. |
-| Were extensions installed or removed? | `downloaded_files` and `removed_files`, also with an error. When an enable fails to install, the old links stay, and the images in `downloaded_files` wait for the next update. If a link that had moved could not be put back, only the journal says so. |
+| Does the feature have the new setting? | Yes without an error. A drop-in of the administrator that sorts after `00-updex.conf` overrides the saved setting. Then the reply is `FeatureChangeFailed`, the feature keeps its old state, and no extension is installed or removed. |
+| Were extensions installed or removed? | `downloaded_files`, `linked_files` (images that were already on the disk and are linked now) and `removed_files`, also with an error. When an enable fails to install, the old links stay, and the images in `downloaded_files` wait for the next update. If a link that had moved could not be put back, only the journal says so. |
 | Is a restart needed? | `reboot_required`, also with an error. |
 | Does an extension wait for something else? | `not_linked` (a newer base image) and `inactive` (another feature). Neither is an error, and a restart alone does not help. |
-| Is an extension still there after `DisableFeature` with `now`? | `kept`, because another enabled feature uses it. |
+| Is an extension still there after `DisableFeature` with `now`? | `kept`, because another enabled feature uses it. When the link of an extension cannot be removed, the reply is `FeatureChangeFailed`, `next_action_message` names the extension, and it can still be active, also after a restart. |
 
 After `DisableFeature` without `now`, the extensions stay installed and active.
 
@@ -103,7 +104,7 @@ After `DisableFeature` without `now`, the extensions stay installed and active.
 | `org.frostyard.Updex.UpdateFailed` | `features`, `message` | The update failed, or a component of it did, also when the activation did not finish either. Or the refresh was left out, because an extension that it may activate could not be checked. That is also so for an extension with a minimum image version when the running image has no numeric `IMAGE_VERSION`. `features` has the results so far, and can be empty. |
 | `org.frostyard.Updex.ExtensionsActive` | none | `DisableFeature` with `now` and without `force` would remove an extension that is active, or whose state could not be read. Nothing was changed. |
 | `org.frostyard.Updex.FeatureActivationIncomplete` | `result`, `message` | The setting is saved and the refresh merged the extensions, but `systemd-sysusers` failed, so accounts can be missing. A restart may help; the journal has the cause. |
-| `org.frostyard.Updex.FeatureChangeFailed` | `result`, `message` | Without `drop_in` in `result`, nothing was changed: the feature does not exist or is masked, the setting could not be saved, or the refresh after a removal would not be safe. With `drop_in`, the setting is saved, but not everything else that the call asked for is done. |
+| `org.frostyard.Updex.FeatureChangeFailed` | `result`, `message` | Without `drop_in` in `result`, nothing was changed: the feature does not exist or is masked, the setting could not be saved, or the refresh after a removal would not be safe. With `drop_in`, the setting is saved, but it is overridden, or not everything else that the call asked for is done. |
 | `org.frostyard.Updex.OperationInProgress` | none | Another updex operation holds the lock, from the service or the command line. Nothing was changed. |
 | `org.varlink.service.PermissionDenied` | none | polkit said no, the user dismissed the question, the caller could not be identified, or polkit could not be asked. The journal has the reason. |
 | `io.systemd.InteractiveAuthenticationRequired` | none | The user has to authenticate, and the call did not allow the question or no authentication agent runs for the caller. |
@@ -164,7 +165,12 @@ timeouts. systemd unloads unreferenced connection instances even if they
 failed (`CollectMode=inactive-or-failed`), so they do not linger in
 `systemctl --failed` and do not need `systemctl reset-failed`.
 
-To turn the service off, run `sudo systemctl mask --now updex-varlink.socket`.
+To refuse new connections, run `sudo systemctl mask --now updex-varlink.socket`.
+Masking the socket prevents new connections, but it does not stop the service
+instances that already serve an accepted connection. To end those too, run
+`sudo systemctl stop 'updex-varlink@*.service'` after it. The client of a stopped
+instance gets no reply, so its result is unknown, and a change that was running
+can be partly done.
 
 ## Derived artifacts
 

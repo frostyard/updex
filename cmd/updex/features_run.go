@@ -185,6 +185,7 @@ func runFeaturesEnable(cmd *cobra.Command, args []string) error {
 			// the failure and how to finish. The command still exits non-zero.
 			fmt.Printf("Feature '%s' enabled.\n", result.Feature)
 			printFileList("Downloaded %d extension(s):", result.DownloadedFiles)
+			printFileList("Linked %d extension(s) that were already on disk:", result.LinkedFiles)
 			fmt.Printf("Error: %s\n%s\n", result.RefreshError, result.NextActionMessage)
 		case result.Error != "":
 			fmt.Printf("Error: %s\n", result.Error)
@@ -194,9 +195,9 @@ func runFeaturesEnable(cmd *cobra.Command, args []string) error {
 				printInactiveTransfers(result.Feature, result.Inactive)
 			} else {
 				fmt.Printf("Feature '%s' enabled.\n", result.Feature)
-				if len(result.DownloadedFiles) > 0 {
-					printFileList("Downloaded %d extension(s):", result.DownloadedFiles)
-				} else if !featureEnableNow {
+				printFileList("Downloaded %d extension(s):", result.DownloadedFiles)
+				printFileList("Linked %d extension(s) that were already on disk:", result.LinkedFiles)
+				if !featureEnableNow {
 					fmt.Printf("Run 'updex features update' to download extensions.\n")
 				}
 				printInactiveTransfers(result.Feature, result.Inactive)
@@ -249,16 +250,17 @@ func runFeaturesDisable(cmd *cobra.Command, args []string) error {
 		return errors.Join(err, jsonErr)
 	} else if result != nil {
 		switch {
-		case result.RefreshError != "":
-			// Unmerge and removal happened; only the re-merge refresh failed.
-			// Show the state the host is in, then the failure and next step.
+		case result.RefreshError != "" || errors.Is(err, updex.ErrExtensionNotUnlinked):
+			// Unmerge and removal happened; the re-merge refresh failed, or a
+			// link could not be removed. Show the state the host is in, then
+			// the failure and next step.
 			fmt.Printf("Feature '%s' disabled.\n", result.Feature)
 			if result.Unmerged {
 				fmt.Printf("Extensions unmerged.\n")
 			}
 			printFileList("Removed %d file(s):", result.RemovedFiles)
 			printKeptTransfers(result.Kept)
-			fmt.Printf("Error: %s\n%s\n", result.RefreshError, result.NextActionMessage)
+			fmt.Printf("Error: %s\n%s\n", result.Error, result.NextActionMessage)
 		case result.Error != "":
 			fmt.Printf("Error: %s\n", result.Error)
 		case result.Success:
@@ -274,7 +276,7 @@ func runFeaturesDisable(cmd *cobra.Command, args []string) error {
 				printKeptTransfers(result.Kept)
 				if !featureDisableNow {
 					fmt.Printf("Its extensions stay installed and merged. Run 'updex features disable %s --now' to remove them.\n", result.Feature)
-				} else if featureDisableForce {
+				} else if result.RebootRequired {
 					fmt.Printf("Warning: Reboot required for changes to take effect.\n")
 				}
 			}

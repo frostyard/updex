@@ -203,6 +203,17 @@ and exits non-zero (`refresh_error` in JSON). After `enable --now` (and
 `disable --now`, the remaining extensions may stay unmerged: run
 `systemd-sysext refresh` manually or reboot (their accounts already exist).
 
+`features enable --now` lists the images that it downloaded, and separately
+those that were already on disk and that it only linked (`linked_files` in JSON).
+
+`features enable` and `features disable` exit non-zero when the saved setting has
+no effect, because another drop-in of the feature overrides `00-updex.conf`:
+`feature 'docker' is still disabled: another drop-in of the feature overrides
+/etc/sysupdate.d/docker.feature.d/00-updex.conf`. Nothing is installed or removed
+then. `features disable --now` also exits non-zero when it cannot remove the
+systemd-sysext link of an extension, or what is in its place: that extension can
+still be merged. The other steps are done, and the output names the extension.
+
 `features enable --json` and `features disable --json` have
 `"reboot_required": true` when something that the command did takes effect only
 after a reboot, also when the command failed. `catalog add` and `catalog remove`
