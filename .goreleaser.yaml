@@ -145,6 +145,25 @@ nfpms:
         dst: /usr/lib/systemd/system/updex-suite-switch.service
         file_info:
           mode: 0644
+      # The Varlink service (ADR-0025). Its socket is the one unit that the
+      # package turns on: the link in sockets.target.wants starts it at boot,
+      # the way systemd ships its own sockets. The service asks polkit before
+      # it does anything, hence the policy and the polkit dependency.
+      - src: ./packaging/updex-varlink.socket
+        dst: /usr/lib/systemd/system/updex-varlink.socket
+        file_info:
+          mode: 0644
+      - src: ./packaging/updex-varlink@.service
+        dst: /usr/lib/systemd/system/updex-varlink@.service
+        file_info:
+          mode: 0644
+      - dst: /usr/lib/systemd/system/sockets.target.wants/updex-varlink.socket
+        type: "symlink"
+        src: ../updex-varlink.socket
+      - src: ./packaging/org.frostyard.Updex.policy
+        dst: /usr/share/polkit-1/actions/org.frostyard.Updex.policy
+        file_info:
+          mode: 0644
       # Backward compatibility symlink for instex
       - dst: /usr/bin/instex
         type: "symlink"
@@ -155,16 +174,20 @@ nfpms:
     # dependency in its own syntax.
     dependencies:
       - erofs-utils (>= 1.8.5)
+      - polkitd
     overrides:
       deb:
         dependencies:
           - erofs-utils (>= 1.8.5)
+          - polkitd
       rpm:
         dependencies:
           - erofs-utils >= 1.8.5
+          - polkit
       apk:
         dependencies:
           - erofs-utils>=1.8.5
+          - polkit
     formats:
       - deb
       - rpm

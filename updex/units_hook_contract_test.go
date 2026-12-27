@@ -296,6 +296,7 @@ func assertBootDoesNotWaitForSuiteSwitch(t *testing.T, units map[string]string) 
 type nfpmContent struct {
 	Src      string `yaml:"src"`
 	Dst      string `yaml:"dst"`
+	Type     string `yaml:"type"`
 	FileInfo struct {
 		Mode string `yaml:"mode"`
 	} `yaml:"file_info"`
@@ -317,8 +318,9 @@ type goreleaserConfig struct {
 // TestGoReleaserShipsUnitsDisabled pins that .goreleaser.yaml generates the
 // units (after the man pages, with the other before-hooks) and installs both
 // under /usr/lib/systemd/system with mode 0644, and that the package neither
-// ships maintainer scripts nor enables anything: the snosi preset or
-// `updex daemon enable` does that (ADR-0016 "Units").
+// ships maintainer scripts nor enables one of these units: the snosi preset or
+// `updex daemon enable` does that (ADR-0016 "Units"). The Varlink socket is on
+// by default (TestPackageStartsOnlyTheVarlinkSocket).
 func TestGoReleaserShipsUnitsDisabled(t *testing.T) {
 	data, err := os.ReadFile("../.goreleaser.yaml")
 	if err != nil {
@@ -428,24 +430,45 @@ func TestUnitsWorkflowChecks(t *testing.T) {
 // TestCheckDebUnitsScript runs scripts/check-deb-units.sh against a fake
 // dpkg-deb, so the check is tested without a real package.
 func TestCheckDebUnitsScript(t *testing.T) {
-	const dir = "drwxr-xr-x root/root         0 2026-10-23 10:56 ./usr/lib/systemd/system/\n"
-	timer := "-rw-r--r-- root/root       156 2026-10-23 10:56 ./usr/lib/systemd/system/updex-update.timer\n"
-	service := "-rw-r--r-- root/root       637 2026-10-23 10:56 ./usr/lib/systemd/system/updex-update.service\n"
-	suite := "-rw-r--r-- root/root       700 2026-10-23 10:56 ./usr/lib/systemd/system/updex-suite-switch.service\n"
+	const (
+		timer   = "-rw-r--r-- root/root       156 2026-10-23 10:56 ./usr/lib/systemd/system/updex-update.timer\n"
+		service = "-rw-r--r-- root/root       637 2026-10-23 10:56 ./usr/lib/systemd/system/updex-update.service\n"
+		link    = "lrwxrwxrwx root/root         0 2026-10-23 10:56 ./usr/lib/systemd/system/sockets.target.wants/updex-varlink.socket -> ../updex-varlink.socket\n"
+		all     = "drwxr-xr-x root/root         0 2026-10-23 10:56 ./usr/lib/systemd/system/\n" + timer + service + link +
+			"-rw-r--r-- root/root       700 2026-10-23 10:56 ./usr/lib/systemd/system/updex-suite-switch.service\n" +
+			"-rw-r--r-- root/root       686 2026-10-23 10:56 ./usr/lib/systemd/system/updex-varlink.socket\n" +
+			"-rw-r--r-- root/root       674 2026-10-23 10:56 ./usr/lib/systemd/system/updex-varlink@.service\n" +
+			"-rw-r--r-- root/root       707 2026-10-23 10:56 ./usr/share/polkit-1/actions/org.frostyard.Updex.policy\n"
+	)
+	// without drops the line of the file at path.
+	without := func(path string) string {
+		var kept strings.Builder
+		for line := range strings.Lines(all) {
+			if !strings.HasSuffix(line, " ."+path+"\n") {
+				kept.WriteString(line)
+			}
+		}
+		return kept.String()
+	}
 
 	tests := []struct {
 		name    string
 		listing string
 		wantErr string // empty: the script must succeed
 	}{
-		{name: "all units", listing: dir + timer + service + suite},
-		{name: "missing service", listing: dir + timer + suite, wantErr: "updex-update.service"},
-		{name: "missing timer", listing: dir + service + suite, wantErr: "updex-update.timer"},
-		{name: "missing suite-switch unit", listing: dir + timer + service, wantErr: "updex-suite-switch.service"},
-		{name: "wrong directory", listing: strings.ReplaceAll(timer+service+suite, "/usr/lib/systemd/system/", "/etc/systemd/system/"), wantErr: "updex-update.timer"},
-		{name: "wrong mode", listing: strings.Replace(timer, "-rw-r--r--", "-rwxr-xr-x", 1) + service + suite, wantErr: "updex-update.timer"},
-		{name: "a directory is not a file", listing: strings.Replace(timer, "-rw-r--r--", "drwxr-xr-x", 1) + service + suite, wantErr: "updex-update.timer"},
-		{name: "similar name", listing: strings.ReplaceAll(timer+service+suite, "updex-update", "updex-update-x"), wantErr: "updex-update.timer"},
+		{name: "all files", listing: all},
+		{name: "missing service", listing: strings.Replace(all, service, "", 1), wantErr: "updex-update.service"},
+		{name: "missing timer", listing: strings.Replace(all, timer, "", 1), wantErr: "updex-update.timer"},
+		{name: "missing suite-switch unit", listing: without("/usr/lib/systemd/system/updex-suite-switch.service"), wantErr: "updex-suite-switch.service"},
+		{name: "missing Varlink socket", listing: without("/usr/lib/systemd/system/updex-varlink.socket"), wantErr: "/usr/lib/systemd/system/updex-varlink.socket as"},
+		{name: "missing Varlink service", listing: without("/usr/lib/systemd/system/updex-varlink@.service"), wantErr: "updex-varlink@.service"},
+		{name: "missing polkit policy", listing: without("/usr/share/polkit-1/actions/org.frostyard.Updex.policy"), wantErr: "org.frostyard.Updex.policy"},
+		{name: "missing link", listing: strings.Replace(all, link, "", 1), wantErr: "sockets.target.wants/updex-varlink.socket"},
+		{name: "link to another file", listing: strings.Replace(all, "-> ../updex-varlink.socket", "-> /dev/null", 1), wantErr: "sockets.target.wants/updex-varlink.socket"},
+		{name: "wrong directory", listing: strings.ReplaceAll(all, "/usr/lib/systemd/system/", "/etc/systemd/system/"), wantErr: "updex-update.timer"},
+		{name: "wrong mode", listing: strings.Replace(all, timer, strings.Replace(timer, "-rw-r--r--", "-rwxr-xr-x", 1), 1), wantErr: "updex-update.timer"},
+		{name: "a directory is not a file", listing: strings.Replace(all, timer, strings.Replace(timer, "-rw-r--r--", "drwxr-xr-x", 1), 1), wantErr: "updex-update.timer"},
+		{name: "similar name", listing: strings.ReplaceAll(all, "updex-update", "updex-update-x"), wantErr: "updex-update.timer"},
 	}
 	script, err := filepath.Abs("../scripts/check-deb-units.sh")
 	if err != nil {

@@ -1,0 +1,92 @@
+# Updates the enabled systemd-sysext extensions of this system. The service
+# runs as root and asks polkit before it does anything.
+interface org.frostyard.Updex
+
+# A transfer that was not updated because it is not active.
+type InactiveTransfer (
+  component: string,
+  # Required features that are not enabled.
+  missing_requisites: ?[]string,
+  # The features of which at least one must be enabled.
+  needs_one_of: ?[]string
+)
+
+# An extension outside this update whose pending change the refresh applies too.
+type PendingActivation (
+  component: string,
+  # Empty when the extension is not merged now.
+  running_version: string,
+  # Empty when the refresh removes the extension.
+  linked_version: string,
+  deactivate: ?bool
+)
+
+# What the update did for one component of a feature.
+type ComponentUpdate (
+  component: string,
+  version: string,
+  downloaded: bool,
+  installed: bool,
+  # Never set here: this interface has no dry run.
+  dry_run: ?bool,
+  # A fixed text for the cause. The system log has the details.
+  error: ?string,
+  next_action_message: ?string,
+  removed_versions: ?[]string,
+  removed_other_suite_images: ?[]string,
+  # A rollback holds the feature at its version. This is not an error.
+  held_by_rollback: ?bool,
+  rejected_version: ?string,
+  # The downloaded image waits for a newer base image. This is not an error.
+  needs_image: ?string,
+  not_linked: ?bool,
+  next_boot_image_version: ?string,
+  # The update moved the extension's link to version.
+  linked: ?bool
+)
+
+# What the update did for one enabled feature that has components.
+type FeatureUpdate (
+  feature: string,
+  results: []ComponentUpdate,
+  inactive: ?[]InactiveTransfer,
+  pending_activations: ?[]PendingActivation,
+  # Why the refresh was left out. When an extension could not be checked, the
+  # reply is the error UpdateFailed. When the running image is too old for an
+  # extension, that alone is not an error.
+  refresh_skipped: ?string
+)
+
+# Downloads and installs the newest version of every enabled feature and
+# refreshes the merged extensions, as "updex features update" does. A reply
+# without an error does not always mean that the new versions run now: the
+# refresh can be left out, and a component can be held at its version. There is
+# one reply, when the update has ended. After 5 minutes the update downloads
+# nothing more; a refresh that has begun still finishes. Closing the connection
+# cancels a pending authentication request; it does not stop an update that has
+# started. If the connection ends without a reply, the result is unknown.
+#
+# Also returns org.varlink.service.PermissionDenied and
+# io.systemd.InteractiveAuthenticationRequired.
+method UpdateFeatures(
+  # Lets polkit ask the user to authenticate. Defaults to false.
+  allowInteractiveAuthentication: ?bool
+) -> (features: []FeatureUpdate)
+
+# The refresh merged the extensions, but their activation did not finish. No
+# component in features has an error. A restart may help.
+error ActivationIncomplete (
+  features: []FeatureUpdate,
+  message: string
+)
+
+# The update failed. message is a fixed text for people, and the system log has
+# the details. features says what happened to each feature, and is empty
+# when the update failed before it reached one or when nothing is enabled.
+error UpdateFailed (
+  features: []FeatureUpdate,
+  message: string
+)
+
+# Another updex operation is running. Nothing was changed.
+error OperationInProgress ()

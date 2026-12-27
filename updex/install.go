@@ -373,6 +373,12 @@ func (c *Client) installTransfers(ctx context.Context, feature string, transfers
 	staged := make([]stagedTransfer, len(transfers))
 	failed := false
 	for i, transfer := range transfers {
+		// With a cached manifest and a staged image nothing else asks ctx.
+		if err := ctx.Err(); err != nil {
+			results[i].err = fmt.Errorf("not started: %w", err)
+			failed = true
+			continue
+		}
 		c.msg("Processing %s/%s", feature, transfer.Component)
 
 		st, err := c.stageTransfer(ctx, transfer, installTransferOptions{

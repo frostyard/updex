@@ -24,6 +24,9 @@
     { "glob": "imagecompat/**", "level": "L1", "why": "installation-and-update: update verification, the minimum-image check that reads untrusted images" },
     { "glob": "sysext/**", "level": "L1", "why": "installation-and-update: destructive operations, sysext links, vacuum (delete) and refresh as root" },
     { "glob": "systemd/**", "level": "L1", "why": "installation-and-update: destructive operations, write and remove of systemd units as root" },
+    { "glob": "internal/varlinkservice/**", "level": "L1", "why": "installation-and-update: auth, the polkit check before any user can start an update as root over Varlink" },
+    { "glob": "cmd/updex/varlink.go", "level": "L1", "why": "installation-and-update: auth, the root process behind the Varlink socket" },
+    { "glob": "packaging/**", "level": "L1", "why": "installation-and-update: auth, the polkit policy, the world-writable socket and its root service" },
     { "glob": "updex/{install,imagegate,rollback,activation}.go", "level": "L1", "why": "installation-and-update: destructive operations, the stage, gate, link, vacuum and rollback pipeline" },
     { "glob": "updex/{features,catalog,daemon,daemon_legacy,fsguard,lastrun}.go", "level": "L1", "why": "installation-and-update: destructive operations, enable, disable, remove and root writes of managed files and the last-run record" }
   ]

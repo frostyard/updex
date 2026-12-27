@@ -651,6 +651,13 @@ disables `updex-suite-switch.service`.
   not survive an image update: an image preset can enable it again. To stop one
   sysext, run `updex features disable <name>`.
 
+### Updates for programs without root
+
+The package also ships `updex-varlink.socket`. Through it, a program or
+`varlinkctl` can ask for the same update as `sudo updex features update`, and
+polkit decides whether the caller may. The socket is on by default and
+needs systemd 262 or later. See the [Varlink interface](varlink-interface.md).
+
 ### Global flags
 
 | Flag                | Description                                               |
@@ -730,5 +737,6 @@ features for a script.
   [ADR-0018](../adr/0018-skip-an-update-run-when-every-source-is-unreachable.md),
   [ADR-0020](../adr/0020-write-a-machine-readable-last-run-record.md)
 - Context: [configuration reference](config-reference.md),
+  [Varlink interface](varlink-interface.md),
   [design overview](../design/overview.md),
   [packaging and maintainer guide](../design/packaging-and-maintainers.md)

@@ -78,7 +78,7 @@ privileges. Building and running the unit tests does not — the test suite uses
 make fmt          # Format code (run after every change)
 make build        # Build binary to build/updex
 make test         # Run all tests
-make units-check       # Build and verify the 3 systemd units without root
+make units-check       # Build and verify the 5 systemd units without root
 make test-units-check  # Self-test the systemd units checker with fixtures
 make lint         # Run golangci-lint (.golangci.yml; fails if not installed)
 make svu-version-check  # Fail unless svu is the mise.toml pin (make bump runs it first)
@@ -161,8 +161,10 @@ the `Makefile`; `updex/*_contract_test.go` pins most of it. Do not miss:
   list in the same pull request. Do not add another workflow that sets
   pull-request labels.
 - The unit text comes only from `updex.DaemonUnits()` and
-  `updex.SuiteSwitchUnit()`. The package ships no maintainer scripts and
-  enables nothing; packaged units, completions and man page are mode 0644.
+  `updex.SuiteSwitchUnit()`, except the Varlink units in `packaging/`
+  (ADR-0025). The package ships no maintainer scripts and turns on only
+  `updex-varlink.socket`; packaged units, completions and man page are mode
+  0644.
 
 ### Changelog fragments (advisory pilot)
 
@@ -220,7 +222,9 @@ The package and file map, data flows and design rationale are in
 - `imagecompat/` — minimum image version; no CLI imports, the image is untrusted input
 - `internal/` — `dirmode` (every system directory updex creates as root uses
   `dirmode.MkdirAll`; the per-user catalog list cache does not), `fault` (error
-  classes), `retry`, `httpclient`, `testutil`
+  classes), `varlinkservice` (the Varlink interface and its polkit check),
+  `retry`, `httpclient`, `testutil`
+- `packaging/` — the Varlink units and the polkit policy
 - `tests/e2e/`, `docs/`, `scripts/`
 
 The layout in full:
@@ -238,8 +242,9 @@ need `dump.erofs` (erofs-utils >= 1.8.5) at run time. The dependency table:
 
 `features list|enable|disable|update|check|rollback`, `components`,
 `daemon enable|disable|status`, `catalog list|search|add|remove`, and the
-hidden release command `units`. Behavior, flags, JSON and exit statuses are in
-the [CLI reference](docs/specs/cli-reference.md).
+hidden commands `units` (release) and `varlink-server` (run by systemd).
+Behavior, flags, JSON and exit statuses are in the
+[CLI reference](docs/specs/cli-reference.md).
 
 ### Adding a new operation
 

@@ -195,7 +195,8 @@ that `updex daemon enable` uses, and `nfpms.contents` installs the two files.
 Do not edit the unit text anywhere else. `updex/units_hook_contract_test.go`
 fails when the packaged files and the generator differ. Both `make ci` and the
 CI `units` job run `make test-units-check` and `make units-check`. The latter
-builds updex and runs `scripts/units-check.sh`: it generates the 3 units and
+builds updex and runs `scripts/units-check.sh`: it generates the 3 units, adds
+the 2 [Varlink units](#varlink-service) and
 runs `systemd-analyze verify` in a temporary root containing the units and
 `/usr/bin/updex`, without privileges. Non-zero status or output containing
 `updex-` fails, including unknown-key warnings that exit 0. The gate requires
@@ -222,6 +223,43 @@ Administrators:
   `daemon disable` runs; they override the packaged units.
 - `updex daemon status` shows which units are in use, the next run and the last
   result; the run log is `journalctl -u updex-update.service`.
+
+## Varlink service
+
+The package ships the [Varlink interface](../specs/varlink-interface.md)
+`org.frostyard.Updex`
+([ADR-0025](../adr/0025-serve-extension-updates-over-varlink.md)), from the
+files in `packaging/`:
+
+- `/usr/lib/systemd/system/updex-varlink.socket`
+- `/usr/lib/systemd/system/updex-varlink@.service`
+- `/usr/lib/systemd/system/sockets.target.wants/updex-varlink.socket`, a link
+  that starts the socket at boot
+- `/usr/share/polkit-1/actions/org.frostyard.Updex.policy`
+
+An image needs no preset for it: the socket has no `[Install]` section, so
+`systemctl preset-all` does not change it. After an installation on a running
+system, the socket starts at the next boot or with
+`systemctl start updex-varlink.socket`. An administrator turns it off with
+`systemctl mask --now updex-varlink.socket`.
+
+The socket starts only with systemd 262 or later; before that it stays off
+without a failure. Two conditions do this: `ConditionVersion=|systemd >= 262`,
+and `ConditionPathExists=|!/`, which is never true and decides alone where
+systemd (before 258) does not know the first one. Do not add a systemd version
+to the package dependencies: the rest of updex works with older ones. The
+packages depend on polkit (`polkitd` for deb, `polkit` for rpm and apk); without
+it, only root can use the service. The spec lists the
+[other requirements](../specs/varlink-interface.md#requirements).
+
+An older `systemd-analyze` does not know every setting of the socket, so
+`scripts/units-check.sh` leaves those lines out there and says so. It also
+checks that the version conditions give the right answer for the systemd it runs
+on.
+
+Do not add a hardening option to `updex-varlink@.service` that gives it its own
+mount namespace. `updex/varlink_packaging_contract_test.go` pins the allowed
+options.
 
 ## Notes for maintainers
 

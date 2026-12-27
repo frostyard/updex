@@ -1,0 +1,15 @@
+{
+  "source": "CheckAuthorization answers of polkit 126 (Debian 13), asked with a pidfd and uid subject for actions that systemd-logind defines",
+  "answers": {
+    "allowed": {"authorized": true, "challenge": false, "details": {}},
+    "refused by policy": {"authorized": false, "challenge": false, "details": {}},
+    "password needed, interaction not allowed": {"authorized": false, "challenge": true, "details": {"polkit.retains_authorization_after_challenge": "1"}},
+    "password needed, no agent": {"authorized": false, "challenge": true, "details": {"polkit.retains_authorization_after_challenge": "1"}},
+    "dismissed": {"authorized": false, "challenge": false, "details": {"polkit.dismissed": "true", "polkit.retains_authorization_after_challenge": "true"}},
+    "authentication failed": {"authorized": false, "challenge": false, "details": {"polkit.retains_authorization_after_challenge": "true"}}
+  },
+  "errors": {
+    "action not installed": {"name": "org.freedesktop.PolicyKit1.Error.Failed", "message": "Action org.frostyard.Updex.update-features is not registered"},
+    "process gone": {"name": "org.freedesktop.PolicyKit1.Error.Failed", "message": "Process not found"}
+  }
+}

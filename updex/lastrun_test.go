@@ -292,6 +292,11 @@ func TestLastRun_ErrorClasses(t *testing.T) {
 			if len(fe.Transfers) != 1 || fe.Transfers[0].Component != "testext" || fe.Transfers[0].ErrorClass != tt.wantClass || fe.Transfers[0].Version != tt.wantVersion {
 				t.Errorf("transfers = %+v, want testext failed/%s version %q", fe.Transfers, tt.wantClass, tt.wantVersion)
 			}
+			for _, result := range results {
+				if result.Feature == "feature-testext" && (len(result.Results) != 1 || result.Results[0].ErrorClass != tt.wantClass) {
+					t.Errorf("results = %+v, want the class %s", result.Results, tt.wantClass)
+				}
+			}
 			if fe.Version != tt.wantVersion {
 				t.Errorf("feature version = %q, want %q", fe.Version, tt.wantVersion)
 			}

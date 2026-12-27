@@ -288,6 +288,14 @@ func (b refreshBlocker) reason() string {
 	return fmt.Sprintf("%s %s (running image %s)", b.component, b.needs, running)
 }
 
+// unchecked reports whether the check could not be decided: the sysext could not
+// be read, or the running image has no numeric IMAGE_VERSION to compare with.
+func (b refreshBlocker) unchecked() bool {
+	// Every numeric version meets a minimum of 0.
+	known, _ := imagecompat.CheckMinImageVersion(map[string]string{imagecompat.MinImageVersionKey: "0"}, b.running)
+	return b.err != nil || !known
+}
+
 // skipped renders the blocker as the RefreshSkipped text of the operations
 // that keep their links and leave activation to the next boot.
 func (b refreshBlocker) skipped() string {
