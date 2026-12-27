@@ -248,10 +248,10 @@ An image needs no preset for it: the socket has no `[Install]` section, so
 with `systemctl mask --now updex-varlink.socket`; instances that already serve a
 connection go on.
 
-Installing or upgrading the deb on a running system also starts the socket, so
-it does not wait for the next boot. Its `postinst` (`packaging/deb/postinst`)
+Installing or upgrading the deb on a running system also tries to start the
+socket, so that it need not wait for the next boot. Its `postinst` (`packaging/deb/postinst`)
 leaves a masked, disabled or already active socket alone, and a failed start
-does not fail the installation. A socket that was only stopped is started again.
+does not fail the installation.
 The rpm and apk packages have no script: there the socket starts at the next
 boot or with `systemctl start updex-varlink.socket`.
 
