@@ -251,13 +251,12 @@ connection go on.
 Installing or upgrading the deb on a running system also starts the socket, so
 it does not wait for the next boot. Its `postinst` (`packaging/deb/postinst`)
 does nothing without a running systemd, as in an image build or a chroot. It
-leaves a masked or an already active socket alone, and a failed start does not
-fail the installation. A socket that was only stopped is started again. The
-`postinst` calls `deb-systemd-invoke reload-or-restart`, so `policy-rc.d` can
-forbid the start; `deb-systemd-invoke start` would refuse a unit without an
-`[Install]` section. The rpm and apk packages have no script: there the socket
-starts at the next boot or with `systemctl start updex-varlink.socket`.
-Removing the package does not stop a socket that is listening.
+leaves a masked, disabled or already active socket alone, and a failed start
+does not fail the installation. A socket that was only stopped is started again.
+It does not start the socket when `policy-rc.d` forbids `start`. Removing the
+deb stops the socket (`packaging/deb/prerm`, with `deb-systemd-invoke stop`).
+The rpm and apk packages have no script: there the socket starts at the next
+boot or with `systemctl start updex-varlink.socket`.
 
 The socket starts only with systemd 262 or later; before that it stays off
 without a failure. Two conditions do this: `ConditionVersion=|systemd >= 262`,

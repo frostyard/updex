@@ -162,9 +162,9 @@ the `Makefile`; `updex/*_contract_test.go` pins most of it. Do not miss:
   pull-request labels.
 - The unit text comes only from `updex.DaemonUnits()` and
   `updex.SuiteSwitchUnit()`, except the Varlink units in `packaging/`
-  (ADR-0025). The only maintainer script is the deb's `postinst`, and the
-  package turns on and starts only `updex-varlink.socket`; packaged units, completions and man page are mode
-  0644.
+  (ADR-0025). The only maintainer scripts are the deb's `postinst` and
+  `prerm`, and the package turns on and starts only `updex-varlink.socket`;
+  packaged units, completions and man page are mode 0644.
 
 ### Changelog fragments (advisory pilot)
 

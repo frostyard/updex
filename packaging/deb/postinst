@@ -13,15 +13,20 @@ configure | abort-upgrade | abort-deconfigure | abort-remove)
 	if [ -z "${DPKG_ROOT:-}" ] && [ -d /run/systemd/system ]; then
 		systemctl --system daemon-reload >/dev/null || true
 		case "$(systemctl is-enabled "$socket" 2>/dev/null || true)" in
-		masked*) ;; # The administrator turned it off.
+		masked* | disabled*) ;; # The administrator turned it off.
 		*)
 			if ! systemctl --quiet is-active "$socket"; then
-				# Not "start": deb-systemd-invoke refuses that for a unit
-				# without an [Install] section, as this one is.
-				# reload-or-restart starts an inactive unit, and
-				# deb-systemd-invoke still asks policy-rc.d first. A failed
-				# start must not fail the installation.
-				deb-systemd-invoke reload-or-restart "$socket" >/dev/null || true
+				# deb-systemd-invoke does not start a static unit, as this
+				# one is, so policy-rc.d is asked here, as it asks: only 101
+				# forbids the start. A failed start must not fail the
+				# installation.
+				policy=0
+				if [ -x /usr/sbin/policy-rc.d ]; then
+					/usr/sbin/policy-rc.d "$socket" start || policy=$?
+				fi
+				if [ "$policy" -ne 101 ]; then
+					systemctl --system start "$socket" >/dev/null || true
+				fi
 			fi
 			;;
 		esac

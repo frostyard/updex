@@ -319,8 +319,8 @@ type goreleaserConfig struct {
 // TestGoReleaserShipsUnitsDisabled pins that .goreleaser.yaml generates the
 // units (after the man pages, with the other before-hooks) and installs both
 // under /usr/lib/systemd/system with mode 0644, and that the only maintainer
-// script of the package is the deb's postinstall, so nothing enables one of
-// these units: the snosi preset or `updex daemon enable` does that (ADR-0016
+// scripts of the package are the deb's postinstall and preremove, so nothing
+// enables one of these units: the snosi preset or `updex daemon enable` does that (ADR-0016
 // "Units"). The Varlink socket is on by default
 // (TestPackageStartsOnlyTheVarlinkSocket), and the postinstall starts it
 // (TestDebPostinstStartsTheVarlinkSocket).
@@ -365,8 +365,8 @@ func TestGoReleaserShipsUnitsDisabled(t *testing.T) {
 		}
 	}
 
-	// The deb's postinstall is the only maintainer script: any other one could
-	// enable the timer unseen by TestDebPostinstStartsTheVarlinkSocket.
+	// The deb's postinstall and preremove are the only maintainer scripts: any
+	// other one could enable the timer unseen by their tests.
 	var generic struct {
 		Nfpms []map[string]any `yaml:"nfpms"`
 	}
@@ -374,7 +374,7 @@ func TestGoReleaserShipsUnitsDisabled(t *testing.T) {
 		t.Fatalf("parse .goreleaser.yaml: %v", err)
 	}
 	if value, has := generic.Nfpms[0]["scripts"]; has {
-		t.Errorf("nfpms has a scripts section %v: only the deb override may have one", value)
+		t.Errorf("nfpms has a scripts section %v: only the deb override may have any", value)
 	}
 	overrides, _ := generic.Nfpms[0]["overrides"].(map[string]any)
 	for format, value := range overrides {
@@ -383,9 +383,9 @@ func TestGoReleaserShipsUnitsDisabled(t *testing.T) {
 		if !has {
 			continue
 		}
-		want := map[string]any{"postinstall": debPostinstPath}
+		want := map[string]any{"postinstall": debPostinstPath, "preremove": debPrermPath}
 		if format != "deb" || !reflect.DeepEqual(scripts, want) {
-			t.Errorf("nfpms.overrides.%s.scripts = %v, want only the deb's postinstall %s", format, scripts, debPostinstPath)
+			t.Errorf("nfpms.overrides.%s.scripts = %v, want only the deb's postinstall %s and preremove %s", format, scripts, debPostinstPath, debPrermPath)
 		}
 	}
 

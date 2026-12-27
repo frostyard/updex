@@ -181,10 +181,11 @@ nfpms:
         dependencies:
           - erofs-utils (>= 1.8.5)
           - polkitd
-        # Only the deb has a maintainer script: it starts the Varlink socket
-        # on a running system.
+        # Only the deb has maintainer scripts: they start the Varlink socket
+        # on a running system and stop it on removal.
         scripts:
           postinstall: ./packaging/deb/postinst
+          preremove: ./packaging/deb/prerm
       rpm:
         dependencies:
           - erofs-utils >= 1.8.5
