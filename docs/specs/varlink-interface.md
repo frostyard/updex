@@ -48,8 +48,6 @@ names. These texts differ:
 
 - `error` of a component is a fixed text for the cause.
 - `refresh_skipped` is a fixed text when an extension could not be checked.
-- `next_action_message` of a component that was linked says that a reboot is
-  required only when the refresh was left out or failed.
 
 A reply without an error does not always mean that the new versions run now:
 

@@ -61,14 +61,9 @@ func publicResults(results []updex.UpdateFeaturesResult, err error) []updex.Upda
 		} else if feature.RefreshSkipped != "" {
 			feature.RefreshSkipped = textRefreshSkipped
 		}
-		refreshed := feature.RefreshSkipped == "" && !errors.Is(err, updex.ErrRefreshFailed)
 		feature.Results = slices.Clone(feature.Results)
 		for j := range feature.Results {
 			component := &feature.Results[j]
-			if component.Linked && refreshed {
-				// The SDK always advises a reboot here.
-				component.NextActionMessage = ""
-			}
 			if component.Error == "" {
 				continue
 			}
