@@ -12,7 +12,8 @@ type InactiveTransfer (
   needs_one_of: ?[]string
 )
 
-# An extension outside this operation whose pending change the refresh applies too.
+# An extension outside this operation that had a pending change before the
+# refresh. A refresh that succeeds applies it too.
 type PendingActivation (
   component: string,
   # Empty when the extension is not merged now.
@@ -64,6 +65,34 @@ type KeptTransfer (
   active_through: []string
 )
 
+# What the system has of one extension.
+type ExtensionState (
+  component: string,
+  # The version that is merged now. Empty when it is not merged, "unknown" when
+  # it is merged without a recorded version.
+  running_version: string,
+  # What is at the place of its link: "none", "image" (a link to an image of the
+  # extension), "broken" (a link to a missing file) or "other" (anything else,
+  # such as a directory, which systemd-sysext may load).
+  link: string,
+  # The version that the link names, for "image".
+  linked_version: string,
+  # The file names of its images on the disk.
+  images: []string,
+  # The names of the fields above that could not be read: running_version, link
+  # (also linked_version) or images. Their values say nothing.
+  unconfirmed: ?[]string
+)
+
+# What the system has of a feature.
+type FeatureState (
+  # The setting that is in effect: "enabled", "disabled", or "unknown" when it
+  # could not be confirmed.
+  setting: string,
+  # Every extension of the feature, also those in inactive and kept.
+  extensions: []ExtensionState
+)
+
 # What enabling or disabling a feature did.
 type FeatureChange (
   feature: string,
@@ -77,7 +106,10 @@ type FeatureChange (
   # A fixed text for the cause of a failed installation. The system log has the
   # details.
   error: ?string,
-  # What the updex command advises. A text for people.
+  # What the system has now, read from it after the operation, also after an
+  # error. Set when drop_in is.
+  state: ?FeatureState,
+  # The same in words, and what the updex command advises. A text for people.
   next_action_message: ?string,
   # The files that were removed.
   removed_files: ?[]string,
@@ -88,20 +120,21 @@ type FeatureChange (
   linked_files: ?[]string,
   # Never set here: this interface has no dry run.
   dry_run: ?bool,
-  # All extensions of the system were unmerged for the removal. The refresh
-  # merges the remaining ones again.
+  # All extensions of the system were unmerged for the removal. A refresh that
+  # succeeds merges the remaining ones again.
   unmerged: ?bool,
-  # Images that wait for a newer base image and are not linked. Not an error.
+  # Every image that was to be linked, is on the disk and is not linked, and why.
+  # One waits for a newer base image, or for another extension of the feature.
+  # That alone is not an error.
   not_linked: ?[]string,
   inactive: ?[]InactiveTransfer,
   kept: ?[]KeptTransfer,
   # Set when only the refresh failed. A fixed text.
   refresh_error: ?string,
   pending_activations: ?[]PendingActivation,
-  # Why the refresh was left out. Not an error: the extensions are linked, and a
-  # restart activates them.
+  # Why the refresh was left out. Not an error.
   refresh_skipped: ?string,
-  # The system must restart before everything that was done takes effect.
+  # The system must restart before everything takes effect.
   reboot_required: ?bool
 )
 
@@ -144,7 +177,7 @@ method EnableFeature(
 method DisableFeature(
   feature: string,
   # Also removes the extensions, in the same call and with the same permission.
-  # Defaults to false: they stay installed and merged.
+  # Defaults to false: they are left as they are.
   now: ?bool,
   # Lets now remove extensions that are active. The system must then restart.
   # Defaults to false: the reply is the error ExtensionsActive.
@@ -153,7 +186,7 @@ method DisableFeature(
   allowInteractiveAuthentication: ?bool
 ) -> (result: FeatureChange)
 
-# The refresh merged the extensions, but their activation did not finish. No
+# The refresh merged the extensions that are linked, but their activation did not finish. No
 # component in features has an error. A restart may help.
 error ActivationIncomplete (
   features: []FeatureUpdate,
@@ -172,8 +205,9 @@ error UpdateFailed (
 # active or may be. Nothing was changed.
 error ExtensionsActive ()
 
-# The setting is saved and the extensions were merged, but their activation did
-# not finish. A restart may help.
+# The setting is saved and a refresh merged the extensions that are linked, but
+# their activation did not finish. result.state says which extensions of the
+# feature are linked and merged. A restart may help.
 error FeatureActivationIncomplete (
   result: FeatureChange,
   message: string

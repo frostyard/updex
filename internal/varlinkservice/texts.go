@@ -26,7 +26,7 @@ const (
 	textBoth             = "One or more components could not be updated, and the activation of the others did not finish." + seeLog
 	textRefreshFailed    = "One or more components could not be updated, and the refresh of the extensions failed." + seeLog
 	textRefreshUnchecked = "The extensions were not refreshed, because one of them could not be checked. New versions may not be active." + seeLog
-	textActivation       = "The extensions were merged, but their activation did not finish. A restart may finish it." + seeLog
+	textActivation       = "The extensions that are linked were merged, but their activation did not finish. A restart may finish it." + seeLog
 	textFailed           = "The update did not finish." + seeLog
 
 	textRefreshSkipped = "refresh skipped: an extension could not be checked"
@@ -38,18 +38,15 @@ const (
 	textMasked           = "The feature is masked on this system. Nothing was changed."
 	textRefreshBlocked   = "The extensions cannot be removed now, because the running system may not be able to run another extension that would become active too. Nothing was changed. Disable the feature without removing its extensions, and restart."
 	textNotSaved         = "The setting of the feature could not be saved. Nothing was changed." + seeLog
-	textNotInEffect      = "The setting of the feature was saved, but it is not in effect, or this could not be checked. Another setting of this system may override it. No extension was installed or removed." + seeLog
-	textInstallTimeLimit = "The feature is enabled, but its extensions could not be installed within 5 minutes. The next update tries again." + seeLog
-	textInstallFailed    = "The feature is enabled, but its extensions could not be installed. The next update tries again." + seeLog
-	textEnableRefresh    = "The feature is enabled and its extensions are installed, but the refresh of the extensions failed. A restart activates them." + seeLog
-	textEnableActivation = "The feature is enabled and its extensions were merged, but their activation did not finish. A restart may finish it." + seeLog
-	textUnmergeFailed    = "The feature is disabled, but its extensions could not be removed. Extensions of this system may not be active until a restart." + seeLog
-	textRemoveFailed     = "The feature is disabled, but not all of its files could be removed. The extensions of this system are not active until a restart." + seeLog
-	textDisableRefresh   = "The feature is disabled and its extensions are removed, but the refresh failed. Other extensions may not be active until a restart." + seeLog
-	textDisableActivate  = "The feature is disabled and its extensions are removed. The other extensions were merged, but their activation did not finish. A restart may finish it." + seeLog
-
-	textUnlinkFailed  = "The feature is disabled, but the link of an extension, or what is in its place, could not be removed. That extension may still be active, also after a restart." + seeLog
-	textUnlinkRefresh = "The feature is disabled, but the link of an extension, or what is in its place, could not be removed, and the refresh of the extensions did not finish. Extensions of this system may not be active until a restart." + seeLog
+	textOverridden       = "The setting of the feature was saved, but another setting of this system overrides it." + seeLog
+	textNotConfirmed     = "The setting of the feature was saved, but the system could not confirm that it is in effect." + seeLog
+	textInstallTimeLimit = "The setting of the feature was saved, but not all of its extensions could be installed within 5 minutes. You can start it again." + seeLog
+	textInstallFailed    = "The setting of the feature was saved, but not all of its extensions could be installed. You can start it again." + seeLog
+	textChangeRefresh    = "The setting of the feature was saved, but the refresh of the extensions failed. Extensions of this system may not be active until a restart." + seeLog
+	textChangeActivation = "The setting of the feature was saved, but the activation of the extensions of this system did not finish. A restart may finish it." + seeLog
+	textUnmergeFailed    = "The setting of the feature was saved, but its extensions could not be removed. Extensions of this system may not be active until a restart." + seeLog
+	textRemoveFailed     = "The setting of the feature was saved, but not everything of its extensions could be removed. What is still there may become active again after a restart." + seeLog
+	textRemoveNoRefresh  = "The setting of the feature was saved, but not everything of its extensions could be removed. What is still there may become active again after a restart, and other extensions of this system may not be active until then." + seeLog
 
 	textRefreshError = "the refresh of the extensions failed"
 )
@@ -192,13 +189,14 @@ func failure(results []updex.UpdateFeaturesResult, err, limit error) (name, mess
 }
 
 // changeFailure returns the error name and the message for a feature that was
-// to be enabled or disabled (done) when that ended with err. limit is the error
-// of the context. The message is empty for an error without parameters.
+// to be enabled or disabled when that ended with err. limit is the error of the
+// context. The message is empty for an error without parameters.
 //
-// The SDK saves the setting first, so without a DropIn nothing was changed.
-func changeFailure(done string, result updex.FeatureActionResult, err, limit error) (name, message string) {
-	enabled := done == "enabled"
-	incomplete := errors.Is(err, sysext.ErrActivationIncomplete)
+// The message says only what failed. What the system has now is in the result,
+// which the SDK reads from the system. The SDK saves the setting first, so
+// without a DropIn nothing was changed.
+func changeFailure(result updex.FeatureActionResult, err, limit error) (name, message string) {
+	leftover := errors.Is(err, updex.ErrExtensionNotUnlinked)
 	switch {
 	case errors.Is(err, updex.ErrBusy):
 		return errOperationInProgress, ""
@@ -212,26 +210,22 @@ func changeFailure(done string, result updex.FeatureActionResult, err, limit err
 		return errFeatureChangeFailed, textRefreshBlocked
 	case result.DropIn == "":
 		return errFeatureChangeFailed, textNotSaved
+	case errors.Is(err, updex.ErrSettingNotInEffect) && (result.State == nil || result.State.Setting == updex.SettingUnknown):
+		return errFeatureChangeFailed, textNotConfirmed
 	case errors.Is(err, updex.ErrSettingNotInEffect):
-		return errFeatureChangeFailed, textNotInEffect
-	case enabled && incomplete:
-		return errFeatureActivationIncomplete, textEnableActivation
-	case enabled && result.RefreshError != "":
-		return errFeatureChangeFailed, textEnableRefresh
-	case enabled && limit != nil && errors.Is(err, context.DeadlineExceeded):
-		return errFeatureChangeFailed, textInstallTimeLimit
-	case enabled:
-		return errFeatureChangeFailed, textInstallFailed
-	case errors.Is(err, updex.ErrExtensionNotUnlinked) && result.RefreshError != "":
-		return errFeatureChangeFailed, textUnlinkRefresh
-	case errors.Is(err, updex.ErrExtensionNotUnlinked):
-		return errFeatureChangeFailed, textUnlinkFailed
-	case incomplete:
-		return errFeatureActivationIncomplete, textDisableActivate
-	case result.RefreshError != "":
-		return errFeatureChangeFailed, textDisableRefresh
-	case result.Unmerged:
+		return errFeatureChangeFailed, textOverridden
+	case errors.Is(err, updex.ErrImagesNotRemoved), leftover && result.RefreshError != "":
+		return errFeatureChangeFailed, textRemoveNoRefresh
+	case leftover:
 		return errFeatureChangeFailed, textRemoveFailed
+	case errors.Is(err, sysext.ErrActivationIncomplete):
+		return errFeatureActivationIncomplete, textChangeActivation
+	case result.RefreshError != "":
+		return errFeatureChangeFailed, textChangeRefresh
+	case result.Action == "disable":
+		return errFeatureChangeFailed, textUnmergeFailed
+	case limit != nil && errors.Is(err, context.DeadlineExceeded):
+		return errFeatureChangeFailed, textInstallTimeLimit
 	}
-	return errFeatureChangeFailed, textUnmergeFailed
+	return errFeatureChangeFailed, textInstallFailed
 }

@@ -223,15 +223,20 @@ var (
 
 // ErrSettingNotInEffect reports that EnableFeature or DisableFeature saved the
 // setting, but that the feature does not have it, because a later drop-in of
-// the system overrides it, or that this could not be checked. Nothing was
-// installed or removed.
+// the system overrides it, or that this could not be checked. When that is so
+// before the installation or the removal, neither is started. The result's State
+// says what the host has.
 var ErrSettingNotInEffect = errors.New("the saved setting is not in effect")
 
 // ErrExtensionNotUnlinked reports that DisableFeature with Now could not remove
 // the systemd-sysext link of an extension, or what is in its place, so that the
-// extension can still be merged. Its images and the other extensions of the
-// feature were removed.
+// extension can be merged again. The removal of the images and the refresh still
+// ran, or their error is reported too.
 var ErrExtensionNotUnlinked = errors.New("an extension could not be unlinked")
+
+// ErrImagesNotRemoved reports that DisableFeature with Now could not remove
+// every image. No refresh ran after the unmerge.
+var ErrImagesNotRemoved = errors.New("the images of an extension could not be removed")
 
 // refusal is an error with its own text that errors.Is finds as reason.
 type refusal struct {
@@ -346,34 +351,6 @@ func (c *Client) writeFeatureDropIn(f *config.Feature, enabled bool, dryRun bool
 	return dropInFile, nil
 }
 
-// checkSetting reads the definitions again after writeFeatureDropIn and fails
-// when the feature does not have the state that was saved in result.DropIn: a
-// drop-in that sorts later wins. A ClientConfig.Definitions directory is read
-// without the system's drop-ins, so there is nothing to check then.
-func (c *Client) checkSetting(result *FeatureActionResult, component string, enabled bool) error {
-	if c.config.Definitions != "" {
-		return nil
-	}
-	var features []*config.Feature
-	var err error
-	if component != "" {
-		features, err = config.LoadComponentFeaturesIn(component, c.paths.definitionRoots)
-	} else {
-		features, _, err = config.LoadAllFeaturesIn("", c.paths.definitionRoots)
-	}
-	if err != nil {
-		return fmt.Errorf("%w: cannot check %s: %w", ErrSettingNotInEffect, result.DropIn, err)
-	}
-	if config.IsFeatureEnabled(features, result.Feature) == enabled {
-		return nil
-	}
-	state := "disabled"
-	if !enabled {
-		state = "enabled"
-	}
-	return refuse(ErrSettingNotInEffect, "feature '%s' is still %s: another drop-in of the feature overrides %s", result.Feature, state, result.DropIn)
-}
-
 // EnableFeature enables a feature by creating a drop-in configuration file.
 // Except in a dry run it holds the operation lock; when another updex
 // operation holds it, EnableFeature changes nothing and returns an error that
@@ -394,254 +371,166 @@ func (c *Client) EnableFeature(ctx context.Context, name string, opts EnableFeat
 // operation lock.
 func (c *Client) enableFeature(ctx context.Context, name string, opts EnableFeatureOptions) (*FeatureActionResult, error) {
 	c.msg("Enabling %s", name)
-
-	result := &FeatureActionResult{
-		Feature: name,
-		Action:  "enable",
-		DryRun:  opts.DryRun,
+	change := &featureChange{
+		result:    &FeatureActionResult{Feature: name, Action: "enable", DryRun: opts.DryRun},
+		component: opts.Component, enable: true, now: opts.Now, mustTakeEffect: true,
 	}
+	return c.report(change, c.runEnable(ctx, change, opts))
+}
+
+// runEnable does the steps of an enable. It leaves to report what the result
+// says about the host.
+func (c *Client) runEnable(ctx context.Context, change *featureChange, opts EnableFeatureOptions) error {
+	result := change.result
+	name := result.Feature
 
 	// --now installs, and every install ends in a link. Refuse a runner
 	// that cannot be told where to link before the drop-in is written, so
 	// the feature is not left enabled with nothing staged.
 	if opts.Now && !opts.DryRun {
 		if err := c.requireLinkableRunner(); err != nil {
-			result.Error = err.Error()
-			c.warn("%s", result.Error)
-			return result, err
+			return err
 		}
 	}
 
 	features, transfers, err := c.loadDomain(opts.Component)
 	if err != nil {
-		result.Error = err.Error()
-		c.warn("%s", result.Error)
-		return result, err
+		return err
 	}
 
 	// Verify the feature exists and is not masked
 	f, err := lookupFeature(features, name, "enabled")
 	if err != nil {
-		result.Error = err.Error()
-		c.warn("%s", result.Error)
-		return result, err
+		return err
 	}
+
+	// Only the transfers that are active with this feature enabled are
+	// downloaded and linked (ADR-0017); the others wait for the feature
+	// they miss.
+	split := splitFeatureTransfers(features, transfers, name, true)
+	change.transfers = config.GetTransfersForFeature(transfers, name)
+	change.subject = split.active
+	change.inactive = split.inactiveReports()
 
 	// Create drop-in directory and file
 	dropInFile, err := c.writeFeatureDropIn(f, true, opts.DryRun)
 	if err != nil {
-		result.Error = err.Error()
-		c.warn("%s", result.Error)
-		return result, err
+		return err
 	}
-	if !opts.DryRun {
-		result.DropIn = dropInFile
-	}
-
-	if !opts.DryRun {
-		if err := c.checkSetting(result, opts.Component, true); err != nil {
-			result.Error = err.Error()
-			c.warn("%s", result.Error)
-			return result, err
-		}
-	}
-
-	// installed counts the images that were linked before, and noExtensions
-	// says that there is none to install.
-	var installed int
-	var noExtensions bool
-
-	// held collects why a rollback keeps a transfer as it is.
-	var held []string
-
-	// notLinked collects why an image was downloaded but not linked: it needs
-	// a newer base image than the one that boots next (ADR-0016).
-	var notLinked []string
-
-	// Handle --now flag: download extensions immediately
-	if opts.Now {
-		c.msg("Downloading extensions")
-
-		// Only the transfers that are active with this feature enabled are
-		// downloaded and linked (ADR-0017); the others wait for the feature
-		// they miss.
-		split := splitFeatureTransfers(features, transfers, name, true)
-		featureTransfers := split.active
-		result.Inactive = split.inactiveReports()
-		for _, in := range result.Inactive {
-			c.msg("%s/%s: inactive: %s", name, in.Component, in.Reason())
-		}
-
-		if split.associated() == 0 {
-			noExtensions = true
-			c.msg("No transfers associated with this feature")
-		} else if len(featureTransfers) == 0 {
-			c.msg("No active transfers for this feature; nothing to download")
-		} else {
-			if opts.DryRun {
-				for _, transfer := range featureTransfers {
-					c.msg("Processing %s", transfer.Component)
-					c.msg("Would download: %s", transfer.Component)
-					result.DownloadedFiles = append(result.DownloadedFiles, transfer.Component+" (would download)")
-				}
-			} else {
-				// The feature's transfers are staged first and linked
-				// together: when one fails, none is linked.
-				installs := c.installTransfers(ctx, name, featureTransfers, installFeatureOptions{Domain: transfers})
-				for _, in := range installs {
-					if in.err != nil && !in.notLinked {
-						// The images that did arrive stay staged: report them.
-						for _, in := range installs {
-							if in.outcome.Downloaded {
-								result.DownloadedFiles = append(result.DownloadedFiles, fmt.Sprintf("%s@%s", in.transfer.Component, in.outcome.Version))
-							}
-						}
-						err := fmt.Errorf("failed to download %s: %w", in.transfer.Component, in.err)
-						result.ErrorClass = string(classifyError(in.err))
-						result.Error = err.Error()
-						c.warn("%s", result.Error)
-						return result, err
-					}
-				}
-				for _, in := range installs {
-					switch {
-					case in.needsImage != "" || in.imageBlocked != "":
-						// Too old for the next-boot image (ADR-0016): nothing
-						// of the feature is linked. The image stays staged.
-						reason := in.imageBlocked
-						if in.needsImage != "" {
-							reason = in.transfer.Component + " of feature " + name + " " + in.needsImage
-						}
-						if in.outcome.Downloaded {
-							result.DownloadedFiles = append(result.DownloadedFiles, fmt.Sprintf("%s@%s", in.transfer.Component, in.outcome.Version))
-						}
-						c.msg("%s: not linked: %s", in.transfer.Component, reason)
-						if in.needsImage != "" {
-							notLinked = append(notLinked, reason)
-						}
-					case in.held:
-						held = append(held, in.transfer.Component+": "+in.heldMessage())
-						c.msg("%s: %s; nothing was downloaded or linked", in.transfer.Component, in.heldMessage())
-					case in.outcome.Downloaded:
-						result.DownloadedFiles = append(result.DownloadedFiles, fmt.Sprintf("%s@%s", in.transfer.Component, in.outcome.Version))
-						result.RebootRequired = true // until the refresh below succeeds
-						c.msg("Downloaded %s version %s", in.transfer.Component, in.outcome.Version)
-					case in.outcome.Relinked:
-						result.LinkedFiles = append(result.LinkedFiles, fmt.Sprintf("%s@%s", in.transfer.Component, in.outcome.Version))
-						result.RebootRequired = true // until the refresh below succeeds
-						c.msg("Linked staged version %s for %s", in.outcome.Version, in.transfer.Component)
-					default:
-						installed++
-						c.msg("Version %s already installed and current for %s", in.outcome.Version, in.transfer.Component)
-					}
-				}
-				result.NotLinked = notLinked
-			}
-
-			// A refresh activates every pending link on the host, not only
-			// this feature's: say which others, before it runs (or would).
-			//
-			// The refresh also merges into the running image, not into the
-			// one that boots next: a link that only the next boot can run
-			// must not be activated now, so the refresh is skipped and the
-			// links stay.
-			if !opts.NoRefresh {
-				pendingLinks := c.pendingActivationLinks(transfers, featureTransfers)
-				result.PendingActivations = activationsOf(pendingLinks)
-				c.warnPendingActivations(result.PendingActivations, opts.DryRun)
-				if blocker := c.refreshGateFor(ctx, featureTransfers, pendingLinks, &runningImage{}); blocker != nil {
-					result.RefreshSkipped = blocker.skipped()
-					result.RebootRequired = !opts.DryRun
-					c.warn("%s", result.RefreshSkipped)
-				} else if !opts.DryRun {
-					// Refresh if we downloaded (unless --no-refresh or --dry-run)
-					c.msg("Refreshing sysext")
-					if err := c.runner.Refresh(); err != nil {
-						// The drop-in is written and the images are staged and
-						// linked; only activation failed. Report it rather than
-						// claiming success (see FeatureActionResult.RefreshError).
-						// When the refresh merged the images and only systemd-sysusers
-						// failed, the images are merged but their accounts may be
-						// missing: a plain refresh cannot fix that, a reboot can.
-						// Every other refresh failure leaves the merge state unknown,
-						// and gets the reboot advice too (#479): a plain
-						// `systemd-sysext refresh` runs no systemd-sysusers (ADR-0019),
-						// so it can merge the new sysext without its accounts.
-						err = fmt.Errorf("sysext refresh failed: %w", err)
-						c.warn("%s", err)
-						result.RefreshError = err.Error()
-						result.Error = err.Error()
-						result.RebootRequired = true
-						if errors.Is(err, sysext.ErrActivationIncomplete) {
-							result.NextActionMessage = fmt.Sprintf("Feature '%s' enabled%s and merged, but activation did not finish (the sysext accounts may be missing); reboot to finish it", name, installedSummary(result))
-						} else {
-							result.NextActionMessage = fmt.Sprintf("Feature '%s' enabled%s, but systemd-sysext refresh failed: the merge state is not known; reboot to activate them (a plain 'systemd-sysext refresh' does not create the sysext accounts)", name, installedSummary(result))
-						}
-						return result, err
-					}
-					result.RebootRequired = false
-				}
-			}
-		}
-	}
-
-	result.Success = true
-
-	// Set appropriate NextActionMessage
 	if opts.DryRun {
 		result.NextActionMessage = fmt.Sprintf("Dry run complete. Would enable feature '%s'", name)
-		if opts.Now {
-			result.NextActionMessage += " and download extensions"
+	} else {
+		result.DropIn = dropInFile
+		if _, err := c.effectiveSetting(change); err != nil {
+			return err
 		}
-	} else if opts.Now && len(result.DownloadedFiles)+len(result.LinkedFiles) > 0 {
-		result.NextActionMessage = fmt.Sprintf("Feature '%s' enabled%s", name, installedSummary(result))
-	} else if opts.Now {
-		result.NextActionMessage = fmt.Sprintf("Feature '%s' enabled. Nothing was downloaded or linked", name)
-		if noExtensions {
-			result.NextActionMessage += ": no extensions belong to it"
-		} else if installed > 0 {
-			result.NextActionMessage += fmt.Sprintf(": %d extension(s) were already installed", installed)
+	}
+	if !opts.Now {
+		return nil
+	}
+
+	// Handle --now flag: download extensions immediately
+	c.msg("Downloading extensions")
+	result.Inactive = change.inactive
+	for _, in := range result.Inactive {
+		c.msg("%s/%s: inactive: %s", name, in.Component, in.Reason())
+	}
+	if opts.DryRun {
+		result.NextActionMessage += " and download extensions"
+		defer func() {
+			if result.RefreshSkipped != "" {
+				result.NextActionMessage += "; " + result.RefreshSkipped
+			}
+			if len(result.Inactive) > 0 {
+				result.NextActionMessage += "; not downloaded, waiting for another feature: " + inactiveSummary(result.Inactive)
+			}
+		}()
+	}
+	if split.associated() == 0 {
+		c.msg("No transfers associated with this feature")
+		return nil
+	}
+	if len(split.active) == 0 {
+		c.msg("No active transfers for this feature; nothing to download")
+		return nil
+	}
+
+	if opts.DryRun {
+		for _, transfer := range split.active {
+			c.msg("Processing %s", transfer.Component)
+			c.msg("Would download: %s", transfer.Component)
+			result.DownloadedFiles = append(result.DownloadedFiles, transfer.Component+" (would download)")
 		}
 	} else {
-		result.NextActionMessage = fmt.Sprintf("Feature '%s' enabled. Run 'updex features update' to download extensions.", name)
-	}
-	if len(notLinked) > 0 {
-		result.NextActionMessage += fmt.Sprintf("; not linked, the old links stay: %s", strings.Join(notLinked, ", "))
-	}
-	if result.RefreshSkipped != "" {
-		if opts.DryRun {
-			// Keep the dry-run text: the links have not moved yet.
-			result.NextActionMessage += fmt.Sprintf("; %s", result.RefreshSkipped)
-		} else {
-			result.NextActionMessage = fmt.Sprintf("Feature '%s' enabled%s. %s. Reboot to activate it.", name, installedSummary(result), result.RefreshSkipped)
-			if len(notLinked) > 0 {
-				result.NextActionMessage += fmt.Sprintf("; not linked, the old links stay: %s", strings.Join(notLinked, ", "))
+		// The feature's transfers are staged first and linked together: when
+		// one fails, none is linked, and the images that did arrive stay
+		// staged.
+		change.installs = c.installTransfers(ctx, name, split.active, installFeatureOptions{Domain: transfers})
+		for _, in := range change.installs {
+			if in.err != nil && !in.notLinked {
+				result.ErrorClass = string(classifyError(in.err))
+				return fmt.Errorf("failed to download %s: %w", in.transfer.Component, in.err)
+			}
+		}
+		for _, in := range change.installs {
+			switch {
+			case in.needsImage != "":
+				// Too old for the next-boot image (ADR-0016): nothing of the
+				// feature is linked. The image stays staged.
+				c.msg("%s: not linked: %s", in.transfer.Component, in.needsImage)
+			case in.imageBlocked != "":
+				c.msg("%s: not linked: %s", in.transfer.Component, in.imageBlocked)
+			case in.held:
+				c.msg("%s: %s; nothing was downloaded or linked", in.transfer.Component, in.heldMessage())
+			case in.outcome.Downloaded:
+				c.msg("Downloaded %s version %s", in.transfer.Component, in.outcome.Version)
+			case in.outcome.Relinked:
+				c.msg("Linked staged version %s for %s", in.outcome.Version, in.transfer.Component)
+			default:
+				c.msg("Version %s already installed and current for %s", in.outcome.Version, in.transfer.Component)
 			}
 		}
 	}
-	if len(held) > 0 {
-		result.NextActionMessage += fmt.Sprintf("; not updated: %s", strings.Join(held, ", "))
-	}
-	if len(result.Inactive) > 0 {
-		result.NextActionMessage += fmt.Sprintf("; not downloaded, waiting for another feature: %s", inactiveSummary(result.Inactive))
+	if opts.NoRefresh {
+		return nil
 	}
 
-	return result, nil
+	// A refresh activates every pending link on the host, not only
+	// this feature's: say which others, before it runs (or would).
+	//
+	// The refresh also merges into the running image, not into the
+	// one that boots next: a link that only the next boot can run
+	// must not be activated now, so the refresh is skipped and the
+	// links stay.
+	pendingLinks := c.pendingActivationLinks(transfers, split.active)
+	result.PendingActivations = activationsOf(pendingLinks)
+	c.warnPendingActivations(result.PendingActivations, opts.DryRun)
+	if blocker := c.refreshGateFor(ctx, split.active, pendingLinks, &runningImage{}); blocker != nil {
+		result.RefreshSkipped = blocker.skipped()
+		c.warn("%s", result.RefreshSkipped)
+		return nil
+	}
+	if opts.DryRun {
+		return nil
+	}
+	return c.refreshAfter(change)
 }
 
-// installedSummary says what an enable with Now installed, as the continuation
-// of "Feature 'x' enabled".
-func installedSummary(result *FeatureActionResult) string {
-	downloaded, linked := len(result.DownloadedFiles), len(result.LinkedFiles)
-	switch {
-	case downloaded == 0 && linked == 0:
-		return ""
-	case linked == 0:
-		return fmt.Sprintf(" and %d extension(s) downloaded", downloaded)
-	case downloaded == 0:
-		return fmt.Sprintf(" and %d extension(s) linked that were already on disk", linked)
+// refreshAfter runs the refresh that ends a feature change. A failure is an
+// error: what the change did may not be active. When the refresh merged the
+// images and only systemd-sysusers failed, their accounts may be missing. A
+// plain refresh cannot fix that, because it runs no systemd-sysusers
+// (ADR-0019); a reboot can. Every other failure leaves the merge state unknown.
+func (c *Client) refreshAfter(change *featureChange) error {
+	c.msg("Refreshing sysext")
+	if err := c.runner.Refresh(); err != nil {
+		err = fmt.Errorf("sysext refresh failed: %w", err)
+		change.incomplete = errors.Is(err, sysext.ErrActivationIncomplete)
+		change.result.RefreshError = err.Error()
+		return err
 	}
-	return fmt.Sprintf(", %d extension(s) downloaded and %d linked that were already on disk", downloaded, linked)
+	change.refreshed = true
+	return nil
 }
 
 // DisableFeature disables a feature by creating a drop-in configuration file.
@@ -662,29 +551,31 @@ func (c *Client) DisableFeature(ctx context.Context, name string, opts DisableFe
 
 // disableFeature is DisableFeature for a caller that already holds the
 // operation lock. mustTakeEffect makes a setting that something overrides an
-// error.
+// error; without it the setting is not looked at.
 func (c *Client) disableFeature(ctx context.Context, name string, opts DisableFeatureOptions, mustTakeEffect bool) (*FeatureActionResult, error) {
 	c.msg("Disabling %s", name)
-
-	result := &FeatureActionResult{
-		Feature: name,
-		Action:  "disable",
-		DryRun:  opts.DryRun,
+	change := &featureChange{
+		result:    &FeatureActionResult{Feature: name, Action: "disable", DryRun: opts.DryRun},
+		component: opts.Component, now: opts.Now, mustTakeEffect: mustTakeEffect,
 	}
+	return c.report(change, c.runDisable(ctx, change, opts))
+}
+
+// runDisable does the steps of a disable. It leaves to report what the result
+// says about the host.
+func (c *Client) runDisable(ctx context.Context, change *featureChange, opts DisableFeatureOptions) error {
+	result := change.result
+	name := result.Feature
 
 	features, transfers, err := c.loadDomain(opts.Component)
 	if err != nil {
-		result.Error = err.Error()
-		c.warn("%s", result.Error)
-		return result, err
+		return err
 	}
 
 	// Verify the feature exists and is not masked
 	f, err := lookupFeature(features, name, "disabled")
 	if err != nil {
-		result.Error = err.Error()
-		c.warn("%s", result.Error)
-		return result, err
+		return err
 	}
 
 	// Transfers for this feature (needed for merge state check and file
@@ -693,6 +584,8 @@ func (c *Client) disableFeature(ctx context.Context, name string, opts DisableFe
 	// (ADR-0017): the disable removes only what it makes inactive.
 	split := splitFeatureTransfers(features, transfers, name, false)
 	featureTransfers := split.inactiveTransfers()
+	change.transfers = config.GetTransfersForFeature(transfers, name)
+	change.subject = featureTransfers
 	if opts.Now {
 		result.Kept = split.keptTransfers(features, name)
 		for _, k := range result.Kept {
@@ -742,9 +635,7 @@ func (c *Client) disableFeature(ctx context.Context, name string, opts DisableFe
 			} else {
 				errMsg = fmt.Sprintf("Extensions are active: %v. Removing requires --force and a reboot to take effect.", mergedExtensions)
 			}
-			result.Error = errMsg
-			c.warn("%s", errMsg)
-			return result, refuse(ErrExtensionsActive, "%s", errMsg)
+			return refuse(ErrExtensionsActive, "%s", errMsg)
 		}
 
 		if len(mergedExtensions) > 0 && opts.Force {
@@ -769,184 +660,98 @@ func (c *Client) disableFeature(ctx context.Context, name string, opts DisableFe
 		pendingLinks = c.pendingActivationLinks(transfers, featureTransfers)
 		if blocker := c.refreshGate(ctx, activationLinks(pendingLinks), &runningImage{}); blocker != nil {
 			errMsg := fmt.Sprintf("cannot disable %[1]s with --now: %[2]s; run 'updex features disable %[1]s' without --now and reboot. Nothing was changed.", name, blocker.reason())
-			result.Error = errMsg
 			result.NextActionMessage = fmt.Sprintf("Run 'updex features disable %s' without --now and reboot: the refresh after an unmerge would activate a sysext the running image cannot run.", name)
-			c.warn("%s", errMsg)
-			return result, refuse(ErrRefreshBlocked, "%s", errMsg)
+			return refuse(ErrRefreshBlocked, "%s", errMsg)
 		}
 	}
 
 	// Create drop-in directory and file
 	dropInFile, err := c.writeFeatureDropIn(f, false, opts.DryRun)
 	if err != nil {
-		result.Error = err.Error()
-		c.warn("%s", result.Error)
-		return result, err
+		return err
 	}
-	if !opts.DryRun {
-		result.DropIn = dropInFile
-	}
-
-	if !opts.DryRun && mustTakeEffect {
-		if err := c.checkSetting(result, opts.Component, false); err != nil {
-			result.Error = err.Error()
-			c.warn("%s", result.Error)
-			return result, err
-		}
-	}
-
-	// notUnlinked names the transfers whose link could not be removed, and
-	// unlinkErr says why. The removal and the refresh go on, because the
-	// unmerge has detached every extension of the host, and the action fails
-	// at the end.
-	var notUnlinked []string
-	var unlinkErr error
-
-	// Handle --now (or --remove for backward compat): remove files and unmerge
-	if willRemoveFiles && len(featureTransfers) > 0 {
-		// Read the other pending links before the unmerge: it clears the
-		// merged state, after which every link would look pending. The check
-		// above already read them, and nothing changed since.
-		var pending []PendingActivation
-		if opts.Now && !opts.NoRefresh {
-			pending = activationsOf(pendingLinks)
-		}
-
-		// If --now is specified, unmerge first (unless dry-run)
-		if opts.Now && !opts.DryRun {
-			c.msg("Unmerging extensions")
-			if err := c.runner.Unmerge(); err != nil {
-				// Some extensions may be unmerged now. All of them are still
-				// linked, so a reboot merges them again.
-				result.RebootRequired = true
-				err = fmt.Errorf("failed to unmerge: %w", err)
-				result.Error = err.Error()
-				c.warn("%s", result.Error)
-				return result, err
-			}
-			result.Unmerged = true
-			result.RebootRequired = true // until the refresh below succeeds
-		} else if opts.Now && opts.DryRun {
-			c.msg("Would unmerge extensions")
-			result.PendingActivations = pending
-			c.warnPendingActivations(pending, true)
-		}
-
-		// Remove files for each transfer
-		c.msg("Removing files")
-		var allRemoved []string
-		for _, t := range featureTransfers {
-			if opts.DryRun {
-				c.msg("Would remove files for: %s", t.Component)
-				allRemoved = append(allRemoved, t.Component+" (would remove)")
-			} else {
-				// Remove the symlink from /var/lib/extensions
-				if err := sysext.UnlinkFromSysextAt(t, c.paths.sysextLinkDir); err != nil {
-					err = fmt.Errorf("failed to unlink %s: %w", t.Component, err)
-					c.warn("%s", err)
-					notUnlinked = append(notUnlinked, t.Component)
-					if unlinkErr == nil {
-						unlinkErr = ErrExtensionNotUnlinked
-					}
-					unlinkErr = fmt.Errorf("%w: %w", unlinkErr, err)
-				}
-
-				// Remove all versions
-				removed, err := sysext.RemoveAllVersionsAt(t, c.paths.sysextLinkDir)
-				if err != nil {
-					result.RemovedFiles = append(allRemoved, removed...)
-					err = fmt.Errorf("failed to remove files for %s: %w", t.Component, err)
-					if unlinkErr != nil {
-						err = fmt.Errorf("%w; %v", err, unlinkErr)
-					}
-					result.Error = err.Error()
-					c.warn("%s", result.Error)
-					return result, err
-				}
-				allRemoved = append(allRemoved, removed...)
-			}
-		}
-		result.RemovedFiles = allRemoved
-		if !opts.DryRun {
-			c.msg("Removed %d file(s)", len(allRemoved))
-		}
-
-		// Refresh if we unmerged (unless --no-refresh or --dry-run)
-		if opts.Now && !opts.NoRefresh && !opts.DryRun {
-			result.PendingActivations = pending
-			c.warnPendingActivations(pending, false)
-			c.msg("Refreshing sysext")
-			if err := c.runner.Refresh(); err != nil {
-				// Unmerge already detached every extension on the host and
-				// the files are gone. A failed refresh does not say what is
-				// merged now: a first refresh without a reload may have
-				// merged the remaining extensions, or nothing may be merged.
-				// That must never read as success. When the error says the
-				// extensions merged and only systemd-sysusers failed, they
-				// are merged: say that, and that a reboot finishes the
-				// activation.
-				err = fmt.Errorf("sysext refresh failed: %w", err)
-				c.warn("%s", err)
-				result.RefreshError = err.Error()
-				result.Error = err.Error()
-				if errors.Is(err, sysext.ErrActivationIncomplete) {
-					result.NextActionMessage = fmt.Sprintf("Feature '%s' disabled and %d extension file(s) removed; the remaining extensions are merged, but activation did not finish (the sysext accounts may be missing); reboot to finish it", name, len(result.RemovedFiles))
-				} else {
-					result.NextActionMessage = fmt.Sprintf("Feature '%s' disabled and %d extension file(s) removed, but systemd-sysext refresh failed after unmerge: the remaining extensions may be unmerged; run 'systemd-sysext refresh' (or reboot) to re-merge them", name, len(result.RemovedFiles))
-				}
-				if unlinkErr != nil {
-					result.NextActionMessage += "." + notUnlinkedAdvice(notUnlinked)
-					err = fmt.Errorf("%w; %w", err, unlinkErr)
-					result.Error = err.Error()
-				}
-				return result, err
-			}
-			result.RebootRequired = false
-		}
-	}
-	if len(mergedExtensions) > 0 && !opts.DryRun {
-		// What runs from the removed extensions stays until the reboot.
-		result.RebootRequired = true
-	}
-	if unlinkErr != nil {
-		result.Error = unlinkErr.Error()
-		result.NextActionMessage = fmt.Sprintf("Feature '%s' disabled and %d extension file(s) removed.", name, len(result.RemovedFiles)) + notUnlinkedAdvice(notUnlinked)
-		return result, unlinkErr
-	}
-
-	result.Success = true
-
-	// Set the next action message based on what was done
-	nothingToRemove := willRemoveFiles && len(featureTransfers) == 0
 	if opts.DryRun {
-		result.NextActionMessage = fmt.Sprintf("Dry run complete. Would disable feature '%s'", name)
-		if willRemoveFiles && !nothingToRemove {
-			result.NextActionMessage += " and remove extension files"
-		}
-	} else if nothingToRemove {
-		result.NextActionMessage = fmt.Sprintf("Feature '%s' disabled. No extension files were removed.", name)
-	} else if willRemoveFiles && result.RebootRequired {
-		result.NextActionMessage = fmt.Sprintf("Feature '%s' disabled and %d extension file(s) removed. Reboot required for changes to take effect.", name, len(result.RemovedFiles))
-	} else if willRemoveFiles {
-		result.NextActionMessage = fmt.Sprintf("Feature '%s' disabled and %d extension file(s) removed.", name, len(result.RemovedFiles))
-	} else {
-		result.NextActionMessage = fmt.Sprintf("Feature '%[1]s' disabled. Its extensions stay installed and merged; run 'updex features disable %[1]s --now' to remove them.", name)
+		c.planDisable(change, willRemoveFiles, pendingLinks)
+		return nil
 	}
-	if len(result.Kept) > 0 {
-		parts := make([]string, len(result.Kept))
-		for i, k := range result.Kept {
-			parts[i] = fmt.Sprintf("%s (still active through feature(s) %s)", k.Component, strings.Join(k.ActiveThrough, ", "))
+	result.DropIn = dropInFile
+	if change.mustTakeEffect {
+		if _, err := c.effectiveSetting(change); err != nil {
+			return err
 		}
-		result.NextActionMessage += fmt.Sprintf(" Kept, because another enabled feature activates them: %s.", strings.Join(parts, ", "))
+	}
+	if !willRemoveFiles || len(featureTransfers) == 0 {
+		return nil
 	}
 
-	return result, nil
+	// The other pending links were read above, before the unmerge: it clears
+	// the merged state, after which every link would look pending.
+	pending := activationsOf(pendingLinks)
+
+	c.msg("Unmerging extensions")
+	if err := c.runner.Unmerge(); err != nil {
+		// Some extensions may be unmerged now. All of them are still linked,
+		// so a reboot merges them again.
+		change.unmergeFailed = true
+		return fmt.Errorf("failed to unmerge: %w", err)
+	}
+	result.Unmerged = true
+	change.wasActive = len(mergedExtensions) > 0
+
+	// A link that cannot be removed does not stop the removal and the refresh,
+	// because the unmerge has detached every extension of the host. The action
+	// fails at the end.
+	c.msg("Removing files")
+	var unlinkErr error
+	for _, t := range featureTransfers {
+		// Remove the symlink from /var/lib/extensions
+		if err := sysext.UnlinkFromSysextAt(t, c.paths.sysextLinkDir); err != nil {
+			unlinkErr = joinErrors(unlinkErr, fmt.Errorf("%w: failed to unlink %s: %w", ErrExtensionNotUnlinked, t.Component, err))
+		}
+		// Remove all versions
+		removed, err := sysext.RemoveAllVersionsAt(t, c.paths.sysextLinkDir)
+		result.RemovedFiles = append(result.RemovedFiles, removed...)
+		if err != nil {
+			return joinErrors(fmt.Errorf("%w: failed to remove files for %s: %w", ErrImagesNotRemoved, t.Component, err), unlinkErr)
+		}
+	}
+	c.msg("Removed %d file(s)", len(result.RemovedFiles))
+
+	if !opts.NoRefresh {
+		result.PendingActivations = pending
+		c.warnPendingActivations(pending, false)
+		if err := c.refreshAfter(change); err != nil {
+			return joinErrors(err, unlinkErr)
+		}
+	}
+	return unlinkErr
 }
 
-// notUnlinkedAdvice says what to do about the links that a disable with Now
-// could not remove.
-func notUnlinkedAdvice(components []string) string {
-	return fmt.Sprintf(" The systemd-sysext link of %s could not be removed, so the extension may still be merged, also after a reboot; remove what is there and disable the feature again.", strings.Join(components, ", "))
+// joinErrors is errors.Join on one line.
+func joinErrors(first, second error) error {
+	if first == nil || second == nil {
+		return errors.Join(first, second)
+	}
+	return fmt.Errorf("%w; %w", first, second)
+}
+
+// planDisable fills the result of a dry run: what a disable would do.
+func (c *Client) planDisable(change *featureChange, remove bool, pendingLinks []pendingActivationLink) {
+	result := change.result
+	result.NextActionMessage = fmt.Sprintf("Dry run complete. Would disable feature '%s'", result.Feature)
+	if remove && len(change.subject) > 0 {
+		c.msg("Would unmerge extensions")
+		result.PendingActivations = activationsOf(pendingLinks)
+		c.warnPendingActivations(result.PendingActivations, true)
+		for _, t := range change.subject {
+			c.msg("Would remove files for: %s", t.Component)
+			result.RemovedFiles = append(result.RemovedFiles, t.Component+" (would remove)")
+		}
+		result.NextActionMessage += " and remove extension files"
+	}
+	if len(result.Kept) > 0 {
+		result.NextActionMessage += ". " + keptSentence(result.Kept)
+	}
 }
 
 // ErrRefreshFailed reports that the systemd-sysext refresh at the end of

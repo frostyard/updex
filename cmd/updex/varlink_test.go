@@ -378,7 +378,7 @@ func TestVarlinkChangesAreThoseOfTheCommandLine(t *testing.T) {
 					RollbackDir:       h.rollbackDir,
 					LockPath:          filepath.Join(t.TempDir(), "lock"),
 				})
-				runner := &sysext.MockRunner{RefreshErr: test.refreshErr}
+				runner := &hostRunner{MockRunner: &sysext.MockRunner{RefreshErr: test.refreshErr}, t: t, links: h.linkDir, hierarchy: h.hierarchy}
 				flags := featureCLIFlags{now: test.now, force: test.force, jsonOutput: true, runner: runner}
 				if service {
 					// The flags of the command line have no effect on the service.

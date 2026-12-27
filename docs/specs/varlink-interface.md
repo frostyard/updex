@@ -83,27 +83,36 @@ texts differ:
 - `refresh_skipped`, also inside `next_action_message`, is a fixed text when an
   extension could not be checked.
 
+`state` says what the system has after the operation: the setting that is in
+effect, and for each extension the merged version, the link and the images on
+the disk. updex reads it from the system when the operation has ended, also after
+an error, and does not conclude it from the steps that ran. What it cannot read
+is `unknown` (the setting) or named in `unconfirmed`, and a client MUST NOT claim
+it. `next_action_message` says the same in words, with "could not confirm".
+
 What a client can tell the user:
 
 | Question | Answer |
 | --- | --- |
 | Was the setting saved? | Yes when `drop_in` is there. Without it, nothing was changed. |
-| Does the feature have the new setting? | Yes without an error. A drop-in of the administrator that sorts after `00-updex.conf` overrides the saved setting. Then the reply is `FeatureChangeFailed`, the feature keeps its old state, and no extension is installed or removed. |
+| Does the feature have the new setting? | Yes without an error. A drop-in of the administrator that sorts after `00-updex.conf` overrides the saved setting. Then the reply is `FeatureChangeFailed`. updex checks this before it installs or removes anything, and again at the end. `state.setting` is the setting in effect, or `unknown`. |
+| Is an extension installed, and does it run now? | `state.extensions`: `images` are on the disk, `link` and `linked_version` say what the next refresh or restart uses, and `running_version` is merged now. |
 | Were extensions installed or removed? | `downloaded_files`, `linked_files` (images that were already on the disk and are linked now) and `removed_files`, also with an error. When an enable fails to install, the old links stay, and the images in `downloaded_files` wait for the next update. If a link that had moved could not be put back, only the journal says so. |
 | Is a restart needed? | `reboot_required`, also with an error. |
-| Does an extension wait for something else? | `not_linked` (a newer base image) and `inactive` (another feature). Neither is an error, and a restart alone does not help. |
-| Is an extension still there after `DisableFeature` with `now`? | `kept`, because another enabled feature uses it. When the link of an extension cannot be removed, the reply is `FeatureChangeFailed`, `next_action_message` names the extension, and it can still be active, also after a restart. |
+| Does an extension wait for something else? | `not_linked` (it needs a newer base image, or another extension of the feature does, because they link together) and `inactive` (another feature). It lists every image that waits. Neither is an error, and a restart alone does not help. |
+| Is an extension still there after `DisableFeature` with `now`? | `kept`, because another enabled feature uses it. When the link of an extension cannot be removed, the reply is `FeatureChangeFailed`, also when its images could not be removed either. `state` and `next_action_message` name what is left, and the extension can become active again, also after a restart. |
 
-After `DisableFeature` without `now`, the extensions stay installed and active.
+`DisableFeature` without `now` changes only the setting. Extensions that are
+installed stay so; `state` says whether there are any.
 
 ### Errors
 
 | Error | Parameters | Meaning |
 | --- | --- | --- |
-| `org.frostyard.Updex.ActivationIncomplete` | `features`, `message` | The refresh merged the extensions, but `systemd-sysusers` failed, so accounts can be missing. No component in `features` has an `error`. A restart may help; the journal has the cause. |
+| `org.frostyard.Updex.ActivationIncomplete` | `features`, `message` | The refresh merged the extensions that are linked, but `systemd-sysusers` failed, so accounts can be missing. No component in `features` has an `error`. A restart may help; the journal has the cause. |
 | `org.frostyard.Updex.UpdateFailed` | `features`, `message` | The update failed, or a component of it did, also when the activation did not finish either. Or the refresh was left out, because an extension that it may activate could not be checked. That is also so for an extension with a minimum image version when the running image has no numeric `IMAGE_VERSION`. `features` has the results so far, and can be empty. |
 | `org.frostyard.Updex.ExtensionsActive` | none | `DisableFeature` with `now` and without `force` would remove an extension that is active, or whose state could not be read. Nothing was changed. |
-| `org.frostyard.Updex.FeatureActivationIncomplete` | `result`, `message` | The setting is saved and the refresh merged the extensions, but `systemd-sysusers` failed, so accounts can be missing. A restart may help; the journal has the cause. |
+| `org.frostyard.Updex.FeatureActivationIncomplete` | `result`, `message` | The setting is saved and the refresh merged the extensions that are linked, but `systemd-sysusers` failed, so accounts can be missing. An extension of the feature can still be unlinked: see `state` and `not_linked`. A restart may help; the journal has the cause. |
 | `org.frostyard.Updex.FeatureChangeFailed` | `result`, `message` | Without `drop_in` in `result`, nothing was changed: the feature does not exist or is masked, the setting could not be saved, or the refresh after a removal would not be safe. With `drop_in`, the setting is saved, but it is overridden, or not everything else that the call asked for is done. |
 | `org.frostyard.Updex.OperationInProgress` | none | Another updex operation holds the lock, from the service or the command line. Nothing was changed. |
 | `org.varlink.service.PermissionDenied` | none | polkit said no, the user dismissed the question, the caller could not be identified, or polkit could not be asked. The journal has the reason. |

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -516,8 +517,13 @@ func TestEnableFeature_Now_MinImageVersion(t *testing.T) {
 	if h.linked("tool") != oldVersion || h.linked("partner") != "" {
 		t.Errorf("links: tool=%q partner=%q, want the old link kept and nothing linked", h.linked("tool"), h.linked("partner"))
 	}
-	if len(result.NotLinked) != 1 || !strings.Contains(result.NotLinked[0], "needs image >= 20270101000000") {
-		t.Errorf("NotLinked = %v", result.NotLinked)
+	// Both images are on disk and neither is linked, so both are listed.
+	want := []string{
+		"partner of feature toolfeature waits: tool of feature toolfeature needs image >= 20270101000000",
+		"tool of feature toolfeature needs image >= 20270101000000",
+	}
+	if slices.Sort(result.NotLinked); !slices.Equal(result.NotLinked, want) {
+		t.Errorf("NotLinked = %q, want %q", result.NotLinked, want)
 	}
 	if !strings.Contains(result.NextActionMessage, "needs image >= 20270101000000") {
 		t.Errorf("NextActionMessage = %q", result.NextActionMessage)

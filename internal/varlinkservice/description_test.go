@@ -36,11 +36,16 @@ func TestDescriptionMatchesTheResults(t *testing.T) {
 		reflect.TypeFor[updex.PendingActivation]():    "PendingActivation",
 		reflect.TypeFor[updex.FeatureActionResult]():  "FeatureChange",
 		reflect.TypeFor[updex.KeptTransfer]():         "KeptTransfer",
+		reflect.TypeFor[updex.FeatureState]():         "FeatureState",
+		reflect.TypeFor[updex.ExtensionState]():       "ExtensionState",
 	}
 	want := map[string]map[string]string{}
 	for goType, name := range names {
 		want[name] = map[string]string{}
 		for field := range goType.Fields() {
+			if !field.IsExported() {
+				continue
+			}
 			jsonName, options, _ := strings.Cut(field.Tag.Get("json"), ",")
 			if jsonName == "-" {
 				continue
@@ -60,6 +65,8 @@ func TestDescriptionMatchesTheResults(t *testing.T) {
 func varlinkType(t *testing.T, names map[reflect.Type]string, goType reflect.Type) string {
 	t.Helper()
 	switch goType.Kind() {
+	case reflect.Pointer:
+		return varlinkType(t, names, goType.Elem())
 	case reflect.String:
 		return "string"
 	case reflect.Bool:

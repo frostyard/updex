@@ -178,36 +178,8 @@ func runFeaturesEnable(cmd *cobra.Command, args []string) error {
 	if clix.JSONOutput {
 		_, jsonErr := clix.OutputJSON(result)
 		return errors.Join(err, jsonErr)
-	} else if result != nil {
-		switch {
-		case result.RefreshError != "":
-			// Everything but activation succeeded: show what was done, then
-			// the failure and how to finish. The command still exits non-zero.
-			fmt.Printf("Feature '%s' enabled.\n", result.Feature)
-			printFileList("Downloaded %d extension(s):", result.DownloadedFiles)
-			printFileList("Linked %d extension(s) that were already on disk:", result.LinkedFiles)
-			fmt.Printf("Error: %s\n%s\n", result.RefreshError, result.NextActionMessage)
-		case result.Error != "":
-			fmt.Printf("Error: %s\n", result.Error)
-		case result.Success:
-			if result.DryRun {
-				fmt.Printf("[DRY RUN] %s\n", result.NextActionMessage)
-				printInactiveTransfers(result.Feature, result.Inactive)
-			} else {
-				fmt.Printf("Feature '%s' enabled.\n", result.Feature)
-				printFileList("Downloaded %d extension(s):", result.DownloadedFiles)
-				printFileList("Linked %d extension(s) that were already on disk:", result.LinkedFiles)
-				if !featureEnableNow {
-					fmt.Printf("Run 'updex features update' to download extensions.\n")
-				}
-				printInactiveTransfers(result.Feature, result.Inactive)
-				if result.RefreshSkipped != "" {
-					fmt.Printf("%s. Reboot to activate it.\n", result.RefreshSkipped)
-				}
-			}
-		}
 	}
-
+	printFeatureChange(result)
 	return err
 }
 
@@ -248,42 +220,37 @@ func runFeaturesDisable(cmd *cobra.Command, args []string) error {
 	if clix.JSONOutput {
 		_, jsonErr := clix.OutputJSON(result)
 		return errors.Join(err, jsonErr)
-	} else if result != nil {
-		switch {
-		case result.RefreshError != "" || errors.Is(err, updex.ErrExtensionNotUnlinked):
-			// Unmerge and removal happened; the re-merge refresh failed, or a
-			// link could not be removed. Show the state the host is in, then
-			// the failure and next step.
-			fmt.Printf("Feature '%s' disabled.\n", result.Feature)
-			if result.Unmerged {
-				fmt.Printf("Extensions unmerged.\n")
-			}
-			printFileList("Removed %d file(s):", result.RemovedFiles)
-			printKeptTransfers(result.Kept)
-			fmt.Printf("Error: %s\n%s\n", result.Error, result.NextActionMessage)
-		case result.Error != "":
-			fmt.Printf("Error: %s\n", result.Error)
-		case result.Success:
-			if result.DryRun {
-				fmt.Printf("[DRY RUN] %s\n", result.NextActionMessage)
-				printKeptTransfers(result.Kept)
-			} else {
-				fmt.Printf("Feature '%s' disabled.\n", result.Feature)
-				if result.Unmerged {
-					fmt.Printf("Extensions unmerged.\n")
-				}
-				printFileList("Removed %d file(s):", result.RemovedFiles)
-				printKeptTransfers(result.Kept)
-				if !featureDisableNow {
-					fmt.Printf("Its extensions stay installed and merged. Run 'updex features disable %s --now' to remove them.\n", result.Feature)
-				} else if result.RebootRequired {
-					fmt.Printf("Warning: Reboot required for changes to take effect.\n")
-				}
-			}
-		}
 	}
-
+	printFeatureChange(result)
 	return err
+}
+
+// printFeatureChange prints what an enable or disable did and what the host has
+// now, also after an error. The text about the host is the SDK's.
+func printFeatureChange(result *updex.FeatureActionResult) {
+	if result == nil {
+		return
+	}
+	if result.DryRun && result.Success {
+		fmt.Printf("[DRY RUN] %s\n", result.NextActionMessage)
+		printInactiveTransfers(result.Feature, result.Inactive)
+		printKeptTransfers(result.Kept)
+		return
+	}
+	if result.State != nil {
+		fmt.Println(result.NextActionMessage)
+		if result.Unmerged {
+			fmt.Println("All extensions of this system were unmerged for the removal.")
+		}
+		printFileList("Downloaded %d extension(s):", result.DownloadedFiles)
+		printFileList("Linked %d extension(s) that were already on disk:", result.LinkedFiles)
+		printFileList("Removed %d file(s):", result.RemovedFiles)
+		printInactiveTransfers(result.Feature, result.Inactive)
+		printKeptTransfers(result.Kept)
+	}
+	if result.Error != "" {
+		fmt.Printf("Error: %s\n", result.Error)
+	}
 }
 
 func runFeaturesUpdate(cmd *cobra.Command, args []string) error {

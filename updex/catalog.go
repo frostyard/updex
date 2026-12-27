@@ -359,10 +359,15 @@ func (c *Client) CatalogAdd(ctx context.Context, name string, opts CatalogAddOpt
 	result.Enable = enableResult
 	if err != nil {
 		rollbackErr := rollback()
-		if enableResult != nil && enableResult.RefreshError != "" {
-			enableResult.NextActionMessage = catalogRefreshFailureAdvice(name, result, existedBefore, err, rollbackErr, unsnapshotted)
-			// A reboot does not finish an add that was rolled back.
+		if enableResult != nil {
+			// The rollback changed what the enable has read from the host, and
+			// a reboot does not finish an add that was rolled back.
+			enableResult.State = nil
 			enableResult.RebootRequired = false
+			enableResult.NextActionMessage = ""
+			if enableResult.RefreshError != "" {
+				enableResult.NextActionMessage = catalogRefreshFailureAdvice(name, result, existedBefore, err, rollbackErr, unsnapshotted)
+			}
 		}
 		return result, errors.Join(err, rollbackErr)
 	}

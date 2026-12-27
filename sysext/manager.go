@@ -375,6 +375,25 @@ func MergedVersionIn(t *config.Transfer, hierarchies []string) (string, error) {
 	return "", nil
 }
 
+// CheckMergedState returns an error when the metadata of merged extensions under
+// one of the hierarchies cannot be read or does not parse. MergedVersionIn does
+// not report the latter: its "" then does not prove that nothing is merged.
+func CheckMergedState(hierarchies []string) error {
+	for _, hierarchy := range hierarchies {
+		data, err := readLimitedFile(filepath.Join(hierarchy, MergedStateDirName, "origin"), 1<<20)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err == nil {
+			err = json.Unmarshal(data, &mergedExtensionOrigin{})
+		}
+		if err != nil {
+			return fmt.Errorf("read merged state: %w", err)
+		}
+	}
+	return nil
+}
+
 // mergedExtensionEntry is the part of a systemd-sysext origin entry that
 // records the merged image's path.
 type mergedExtensionEntry struct {
@@ -1377,21 +1396,11 @@ func RemoveAllVersions(t *config.Transfer) ([]string, error) {
 // image of any suite; such an image is removed only when it is a regular
 // file.
 func RemoveAllVersionsAt(t *config.Transfer, defaultDir string) ([]string, error) {
-	patterns, err := parseTargetPatterns(t)
+	images, err := ImagesAt(t, defaultDir)
 	if err != nil {
 		return nil, err
 	}
-	anySuite := parseAnySuitePatterns(t)
-
 	targetDir := targetDirAt(t, defaultDir)
-
-	entries, err := os.ReadDir(targetDir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("failed to read directory: %w", err)
-	}
 
 	var removed []string
 
@@ -1407,28 +1416,51 @@ func RemoveAllVersionsAt(t *config.Transfer, defaultDir string) ([]string, error
 	}
 
 	// Remove all versioned files
-	for _, entry := range entries {
-		name := entry.Name()
-
-		// Skip symlinks (already handled above)
-		if entry.Type()&os.ModeSymlink != 0 {
-			continue
+	for _, image := range images {
+		filePath := filepath.Join(targetDir, image.Name)
+		if err := os.Remove(filePath); err != nil {
+			return removed, fmt.Errorf("failed to remove %s: %w", filePath, err)
 		}
-
-		// Check if this file matches any of the patterns, or is an image of
-		// another suite.
-		_, _, ok := version.ExtractVersionParsed(name, patterns)
-		if !ok {
-			_, _, ok = otherSuiteImage(entry, patterns, anySuite)
-		}
-		if ok {
-			filePath := filepath.Join(targetDir, name)
-			if err := os.Remove(filePath); err != nil {
-				return removed, fmt.Errorf("failed to remove %s: %w", filePath, err)
-			}
-			removed = append(removed, filePath)
-		}
+		removed = append(removed, filePath)
 	}
 
 	return removed, nil
+}
+
+// Image is an image of a transfer in its target directory.
+type Image struct {
+	// Name is the file name.
+	Name string
+	// Version is empty for an image of another suite.
+	Version string
+}
+
+// ImagesAt lists the images of a transfer that are on disk, those of every
+// other suite included: what RemoveAllVersionsAt removes. A symlink is not an
+// image. A target directory that does not exist has no images.
+func ImagesAt(t *config.Transfer, defaultDir string) ([]Image, error) {
+	patterns, err := parseTargetPatterns(t)
+	if err != nil {
+		return nil, err
+	}
+	anySuite := parseAnySuitePatterns(t)
+	entries, err := os.ReadDir(targetDirAt(t, defaultDir))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("failed to read directory: %w", err)
+	}
+	var images []Image
+	for _, entry := range entries {
+		if entry.Type()&os.ModeSymlink != 0 {
+			continue
+		}
+		if v, _, ok := version.ExtractVersionParsed(entry.Name(), patterns); ok {
+			images = append(images, Image{Name: entry.Name(), Version: v})
+		} else if _, _, ok := otherSuiteImage(entry, patterns, anySuite); ok {
+			images = append(images, Image{Name: entry.Name()})
+		}
+	}
+	return images, nil
 }

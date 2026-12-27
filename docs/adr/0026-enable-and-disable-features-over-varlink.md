@@ -41,6 +41,11 @@ sentence that there is one method without names and options. The contract is
 - **Success means that it is so.** A saved setting that a drop-in of the
   administrator overrides, and an extension link that could not be removed, are
   errors. The SDK decides this, so the command line reports the same.
+- **The reply says what is there.** After the last step, also after a failure, the
+  SDK reads the setting in effect, the merged versions, the links and the images
+  from the system (`state`). Every statement about the system comes from that, in
+  one place, and never from the steps that ran. What cannot be read is called
+  not confirmed. The fixed text of an error says only what failed.
 - **The SDK says whether a restart is needed.** `FeatureActionResult` gets
   `RebootRequired`, also in the JSON of the command line, so no client has to
   read a text for people. The refusals become errors that `errors.Is` finds.
@@ -56,6 +61,8 @@ sentence that there is one method without names and options. The contract is
 - A client that loses the connection can read the setting, but that does not
   tell whether the extensions were installed or removed. It must say that the
   result is unknown.
+- The command line prints the same state, so its sentences after enable and
+  disable are longer than before.
 - The field names of `FeatureActionResult` are now also a Varlink contract. The
   test that compares the types covers them.
 
@@ -70,6 +77,9 @@ sentence that there is one method without names and options. The contract is
 - **Success for a partly finished operation, with a field for the failure:** a
   client that does not read the field would show a success. `UpdateFeatures`
   uses errors for this too.
+- **Texts for each path through the operation:** the first version did this. For
+  some combinations a text claimed an extension that was not there, or left out a
+  link that was.
 - **Enable and then `UpdateFeatures`:** two actions mean two password questions,
   and the update would touch every other feature.
 

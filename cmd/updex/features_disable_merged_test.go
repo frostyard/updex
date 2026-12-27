@@ -141,10 +141,10 @@ func TestRunFeaturesDisableDockerMergedState(t *testing.T) {
 			merged: "origin",
 			flags:  featureCLIFlags{now: true, force: true},
 			wantOut: []string{
-				"Feature 'docker' disabled.\n",
-				"Extensions unmerged.\n",
+				"Feature 'docker' is saved as disabled in ",
+				"All extensions of this system were unmerged for the removal.\n",
 				"Removed 1 file(s):\n",
-				"Warning: Reboot required for changes to take effect.\n",
+				"Reboot required for changes to take effect",
 			},
 			wantNoOut: []string{"requires --force", "Run 'updex features update'"},
 			check: func(t *testing.T, fx *dockerCLIFixture, out string, runner *sysext.MockRunner) {
@@ -172,7 +172,7 @@ func TestRunFeaturesDisableDockerMergedState(t *testing.T) {
 			name:      "no merged state: --now proceeds",
 			merged:    "",
 			flags:     featureCLIFlags{now: true},
-			wantOut:   []string{"Feature 'docker' disabled.\n", "Extensions unmerged.\n", "Removed 1 file(s):\n"},
+			wantOut:   []string{"Feature 'docker' is saved as disabled in ", "All extensions of this system were unmerged for the removal.\n", "Removed 1 file(s):\n"},
 			wantNoOut: []string{"requires --force", "Reboot required"},
 			check: func(t *testing.T, fx *dockerCLIFixture, _ string, runner *sysext.MockRunner) {
 				assertNotExists(t, fx.image, "staged image")

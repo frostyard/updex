@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/frostyard/updex/v2/config"
+	"github.com/frostyard/updex/v2/internal/testutil"
 	"github.com/frostyard/updex/v2/sysext"
 )
 
@@ -18,6 +19,13 @@ type unmergeFails struct{ *sysext.MockRunner }
 func (unmergeFails) Unmerge() error { return errors.New("exit status 1") }
 
 var _ sysext.PathSysextRunner = unmergeFails{}
+
+// asHost gives the client a runner that does what systemd-sysext does.
+func asHost(t *testing.T, c *Client, mock *sysext.MockRunner) *hostRunner {
+	runner := &hostRunner{MockRunner: mock, t: t, links: c.paths.sysextLinkDir, hierarchy: c.paths.sysextHierarchies[0]}
+	c.runner = runner
+	return runner
+}
 
 // merge records component as merged from image, as systemd-sysext does.
 func merge(t *testing.T, c *Client, component, image string) {
@@ -66,6 +74,7 @@ func TestFeatureActionRebootRequired(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			client, runner, targetDir := refreshFailureFixture(t, strings.HasPrefix(test.name, "disable"))
 			runner.RefreshErr = test.refreshErr
+			asHost(t, client, runner)
 			if strings.HasPrefix(test.name, "disable") {
 				if err := os.WriteFile(filepath.Join(targetDir, "testext_1.0.0.raw"), []byte("installed"), 0o644); err != nil {
 					t.Fatal(err)
@@ -81,7 +90,7 @@ func TestFeatureActionRebootRequired(t *testing.T) {
 			if result.RebootRequired != test.want {
 				t.Errorf("RebootRequired = %v, want %v (%s)", result.RebootRequired, test.want, result.NextActionMessage)
 			}
-			if advised := strings.Contains(strings.ToLower(result.NextActionMessage), "reboot"); advised && !test.want {
+			if advised := strings.Contains(strings.ToLower(strings.ReplaceAll(result.NextActionMessage, result.DropIn, "")), "reboot"); advised && !test.want {
 				t.Errorf("the message advises a reboot: %q", result.NextActionMessage)
 			}
 		})
@@ -92,8 +101,7 @@ func TestFeatureActionRebootRequired(t *testing.T) {
 // nothing: a new link, or a refresh that does not succeed, needs a reboot.
 func TestEnableFeature_InstalledImageRebootRequired(t *testing.T) {
 	client, _, _ := refreshFailureFixture(t, false)
-	runner := &catalogPathRunner{} // makes real links
-	client.runner = runner
+	runner := asHost(t, client, &sysext.MockRunner{})
 	enable := func(opts EnableFeatureOptions, want bool) {
 		t.Helper()
 		opts.Now = true
@@ -109,8 +117,10 @@ func TestEnableFeature_InstalledImageRebootRequired(t *testing.T) {
 	if err := os.Remove(link); err != nil {
 		t.Fatal(err)
 	}
+	testutil.Unmerge(t, runner.hierarchy)
 	enable(EnableFeatureOptions{NoRefresh: true}, true) // the staged image is linked again
-	runner.refreshErr = errors.New("exit status 1")
+	runner.RefreshErr = errors.New("exit status 1")
+	testutil.Unmerge(t, runner.hierarchy)
 	enable(EnableFeatureOptions{}, true)
 }
 
@@ -192,7 +202,9 @@ func TestFeatureActionRefusals(t *testing.T) {
 // only linked, and why it left one as it was.
 func TestEnableFeature_SaysWhatItInstalled(t *testing.T) {
 	f := newRollbackFixture(t, "alpha", "beta")
+	asHost(t, f.client, &sysext.MockRunner{})
 	f.setup("alpha", "", "2.0.0") // on disk, not linked
+	const state = "Feature 'grp' enabled. On this system now: alpha: version 2.0.0 merged, version 2.0.0 linked, on disk: alpha_2.0.0.raw; beta: version 2.0.0 merged, version 2.0.0 linked, on disk: beta_1.0.0.raw beta_2.0.0.raw."
 	enable := func() *FeatureActionResult {
 		t.Helper()
 		result, err := f.client.EnableFeature(t.Context(), "grp", EnableFeatureOptions{Now: true})
@@ -203,7 +215,7 @@ func TestEnableFeature_SaysWhatItInstalled(t *testing.T) {
 	}
 
 	first := enable()
-	if want := "Feature 'grp' enabled, 1 extension(s) downloaded and 1 linked that were already on disk"; first.NextActionMessage != want {
+	if want := state; first.NextActionMessage != want {
 		t.Errorf("message = %q, want %q", first.NextActionMessage, want)
 	}
 	if !slices.Equal(first.DownloadedFiles, []string{"beta@2.0.0"}) || !slices.Equal(first.LinkedFiles, []string{"alpha@2.0.0"}) {
@@ -211,7 +223,7 @@ func TestEnableFeature_SaysWhatItInstalled(t *testing.T) {
 	}
 
 	second := enable()
-	if want := "Feature 'grp' enabled. Nothing was downloaded or linked: 2 extension(s) were already installed"; second.NextActionMessage != want {
+	if want := state; second.NextActionMessage != want {
 		t.Errorf("message = %q, want %q", second.NextActionMessage, want)
 	}
 	if len(second.DownloadedFiles)+len(second.LinkedFiles) != 0 {
@@ -221,11 +233,12 @@ func TestEnableFeature_SaysWhatItInstalled(t *testing.T) {
 
 func TestEnableFeature_SaysThatARollbackHoldsIt(t *testing.T) {
 	f := newHeldFixture(t, "alpha")
+	asHost(t, f.client, &sysext.MockRunner{})
 	result, err := f.client.EnableFeature(t.Context(), "grp", EnableFeatureOptions{Now: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "Feature 'grp' enabled. Nothing was downloaded or linked; not updated: alpha: held by rollback: rejected 3.0.0"; result.NextActionMessage != want {
+	if want := "Feature 'grp' enabled. On this system now: alpha: version 2.0.0 merged, version 2.0.0 linked, on disk: alpha_1.0.0.raw alpha_2.0.0.raw alpha_3.0.0.raw. Not updated: alpha: held by rollback: rejected 3.0.0."; result.NextActionMessage != want {
 		t.Errorf("message = %q, want %q", result.NextActionMessage, want)
 	}
 	f.wantLinks(map[string]string{"alpha": "2.0.0"})
@@ -267,7 +280,7 @@ func TestFeatureAction_OverriddenSetting(t *testing.T) {
 			if want := "feature 'alpha' is still disabled: another drop-in of the feature overrides " + enabled.DropIn; !errors.Is(enableErr, ErrSettingNotInEffect) || enableErr.Error() != want {
 				t.Errorf("EnableFeature = %v, want %q", enableErr, want)
 			}
-			if enabled.Success || enabled.DropIn == "" || enabled.NextActionMessage != "" {
+			if enabled.Success || enabled.DropIn == "" || enabled.State.Setting != SettingDisabled || !strings.HasPrefix(enabled.NextActionMessage, "Feature 'alpha' is still disabled: ") {
 				t.Errorf("EnableFeature = %+v", enabled)
 			}
 			wantEnabled(t, client, false)
@@ -324,7 +337,7 @@ func TestDisableFeature_LinkThatStays(t *testing.T) {
 	if len(result.RemovedFiles) != 2 || !result.Unmerged || refreshes != 1 {
 		t.Errorf("result = %+v, want both images removed and a refresh", result)
 	}
-	if !strings.Contains(result.NextActionMessage, "link of alpha could not be removed") {
+	if !strings.Contains(result.NextActionMessage, "The link of alpha was not removed") {
 		t.Errorf("message = %q", result.NextActionMessage)
 	}
 	if _, err := os.Lstat(kept); err != nil {
@@ -393,10 +406,103 @@ func TestCatalog_OverriddenSetting(t *testing.T) {
 	if err := os.WriteFile(admin, []byte("[Feature]\nEnabled=false\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.CatalogAdd(t.Context(), "zoxide", CatalogAddOptions{}); !errors.Is(err, ErrSettingNotInEffect) {
+	added, err := client.CatalogAdd(t.Context(), "zoxide", CatalogAddOptions{})
+	if !errors.Is(err, ErrSettingNotInEffect) {
 		t.Errorf("CatalogAdd = %v, want ErrSettingNotInEffect", err)
+	}
+	// What the enable read from the host is not so after the rollback.
+	if e := added.Enable; e.State != nil || e.NextActionMessage != "" || e.RebootRequired || e.Error == "" {
+		t.Errorf("the result of the enable = %+v", e)
 	}
 	if _, err := os.Stat(transfer); !os.IsNotExist(err) {
 		t.Errorf("the definition is still there: %v", err)
+	}
+}
+
+// When the link and the image both stay, a caller sees both errors, and the
+// result names both.
+func TestDisableFeature_LinkAndImageThatStay(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root may write everything")
+	}
+	f := newRollbackFixture(t, "alpha")
+	asHost(t, f.client, &sysext.MockRunner{})
+	f.setup("alpha", "1.0.0", "1.0.0")
+	image, err := filepath.EvalSymlinks(filepath.Join(f.client.paths.sysextLinkDir, "alpha.raw"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{f.client.paths.sysextLinkDir, filepath.Dir(image)} {
+		if err := os.Chmod(dir, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+	}
+	result, err := f.client.DisableFeature(t.Context(), "grp", DisableFeatureOptions{Now: true, Force: true})
+	if !errors.Is(err, ErrExtensionNotUnlinked) || !errors.Is(err, ErrImagesNotRemoved) || result.Error != err.Error() || strings.Contains(result.Error, "\n") {
+		t.Errorf("DisableFeature = %v, result %+v, want both errors on one line", err, result)
+	}
+	if state := result.State.Extensions[0]; state.Link != LinkImage || state.LinkedVersion != "1.0.0" || !slices.Equal(state.Images, []string{"alpha_1.0.0.raw"}) {
+		t.Errorf("state = %+v", state)
+	}
+	if !strings.Contains(result.NextActionMessage, "The link of alpha was not removed") {
+		t.Errorf("message = %q", result.NextActionMessage)
+	}
+}
+
+// A refresh can end without an error and still leave the extension out, for
+// example when the image does not fit the system.
+func TestEnableFeature_RefreshThatDoesNotMerge(t *testing.T) {
+	f := newRollbackFixture(t, "alpha")
+	f.client.runner = &catalogPathRunner{} // makes links, but merges nothing
+	result, err := f.client.EnableFeature(t.Context(), "grp", EnableFeatureOptions{Now: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "The refresh ran without an error, but the linked version is not merged: alpha."; !strings.HasSuffix(result.NextActionMessage, want) || result.State.Extensions[0].RunningVersion != "" {
+		t.Errorf("message = %q, state %+v, want %q", result.NextActionMessage, result.State, want)
+	}
+}
+
+// What is at the place of a link is told apart, and an extension can be merged
+// without a recorded version.
+func TestFeatureState_Links(t *testing.T) {
+	for _, test := range []struct {
+		name          string
+		prepare       func(link, image string) error
+		link, version string
+		text          string
+	}{
+		{"none", func(string, string) error { return nil }, LinkNone, "", "not linked"},
+		{"image", func(link, image string) error { return os.Symlink(image, link) }, LinkImage, "1.0.0", "version 1.0.0 linked"},
+		{"broken", func(link, _ string) error { return os.Symlink("gone.raw", link) }, LinkBroken, "", "its link names a missing image"},
+		{"other file", func(link, _ string) error { return os.Symlink(os.DevNull, link) }, LinkOther, "", "something else is in place of its link"},
+		{"directory", func(link, _ string) error { return os.Mkdir(link, 0o755) }, LinkOther, "", "something else is in place of its link"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			client, _, targetDir := refreshFailureFixture(t, false)
+			image := filepath.Join(targetDir, "testext_1.0.0.raw")
+			if err := os.WriteFile(image, []byte("installed"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := test.prepare(filepath.Join(client.paths.sysextLinkDir, "testext.raw"), image); err != nil {
+				t.Fatal(err)
+			}
+			// systemd before 258 records only the name.
+			state := filepath.Join(client.paths.sysextHierarchies[0], sysext.MergedStateDirName)
+			if err := errors.Join(os.Mkdir(state, 0o755), os.WriteFile(filepath.Join(state, "extensions"), []byte("testext\n"), 0o644)); err != nil {
+				t.Fatal(err)
+			}
+			result, err := client.EnableFeature(t.Context(), "testfeature", EnableFeatureOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if e := result.State.Extensions[0]; e.Link != test.link || e.LinkedVersion != test.version || e.RunningVersion != sysext.UnknownVersion || len(e.Unconfirmed) != 0 {
+				t.Errorf("state = %+v, want link %q %q", e, test.link, test.version)
+			}
+			if want := "testext: merged (version not known), " + test.text + ", on disk: testext_1.0.0.raw."; !strings.Contains(result.NextActionMessage, want) {
+				t.Errorf("message = %q, want %q", result.NextActionMessage, want)
+			}
+		})
 	}
 }

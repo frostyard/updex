@@ -357,22 +357,25 @@ func TestDisableFeature_DryRun_NoNow_ShowsConfig(t *testing.T) {
 	}
 }
 
-// TestDisableFeature_NoNow_NextActionMessage verifies plain disable points at --now, not update
+// TestDisableFeature_NoNow_NextActionMessage verifies that plain disable does
+// not claim an extension that is not there, and does not point at update.
 func TestDisableFeature_NoNow_NextActionMessage(t *testing.T) {
 	configDir := t.TempDir()
 	createFeatureFile(t, configDir, "testfeature", true)
 	createFeatureTransferFile(t, configDir, "testext", "testfeature", "http://localhost")
 
-	client := NewClient(ClientConfig{Definitions: configDir, SysextRunner: &sysext.MockRunner{}, Paths: RuntimePaths{DefinitionRoots: []string{t.TempDir()}}})
+	client := NewClient(ClientConfig{Definitions: configDir, SysextRunner: &sysext.MockRunner{}, Paths: RuntimePaths{
+		DefinitionRoots: []string{t.TempDir()}, SysextLinkDir: t.TempDir(), SysextHierarchies: []string{t.TempDir()},
+	}})
 	result, err := client.DisableFeature(t.Context(), "testfeature", DisableFeatureOptions{Now: false})
 	if err != nil {
 		t.Fatalf("DisableFeature failed: %v", err)
 	}
-	want := "Feature 'testfeature' disabled. Its extensions stay installed and merged; run 'updex features disable testfeature --now' to remove them."
-	if result.NextActionMessage != want {
+	want := "On this system now: testext: not merged, not linked, no image on disk."
+	if !strings.HasSuffix(result.NextActionMessage, want) {
 		t.Errorf("NextActionMessage = %q, want %q", result.NextActionMessage, want)
 	}
-	if !strings.Contains(result.NextActionMessage, "--now") || strings.Contains(result.NextActionMessage, "features update") {
+	if strings.Contains(result.NextActionMessage, "stay") || strings.Contains(result.NextActionMessage, "features update") {
 		t.Errorf("unexpected NextActionMessage %q", result.NextActionMessage)
 	}
 }
@@ -1648,6 +1651,7 @@ func TestUpdateFeatures_NoRefresh_IgnoresRefreshFailure(t *testing.T) {
 // reporting the drop-in and downloaded files.
 func TestEnableFeature_Now_RefreshFailure_ReportsError(t *testing.T) {
 	client, mockRunner, _ := refreshFailureFixture(t, false)
+	asHost(t, client, mockRunner)
 
 	result, err := client.EnableFeature(t.Context(), "testfeature", EnableFeatureOptions{Now: true})
 
@@ -1672,8 +1676,8 @@ func TestEnableFeature_Now_RefreshFailure_ReportsError(t *testing.T) {
 	if len(result.DownloadedFiles) != 1 {
 		t.Errorf("expected 1 downloaded file, got %v", result.DownloadedFiles)
 	}
-	want := fmt.Sprintf("Feature 'testfeature' enabled and %d extension(s) downloaded, but systemd-sysext refresh failed: the merge state is not known; reboot to activate them (a plain 'systemd-sysext refresh' does not create the sysext accounts)", len(result.DownloadedFiles))
-	if result.NextActionMessage != want {
+	want := "On this system now: testext: not merged, version 1.0.0 linked, on disk: testext_1.0.0.raw. The systemd-sysext refresh failed. If extensions are linked but not merged, reboot to activate them (a plain 'systemd-sysext refresh' does not create the sysext accounts)."
+	if !strings.HasSuffix(result.NextActionMessage, want) {
 		t.Errorf("NextActionMessage = %q, want %q", result.NextActionMessage, want)
 	}
 	// #479: a plain refresh runs no systemd-sysusers, so it must not be
@@ -1690,6 +1694,7 @@ func TestEnableFeature_Now_RefreshFailure_ReportsError(t *testing.T) {
 func TestEnableFeature_Now_IncompleteActivation_SaysReboot(t *testing.T) {
 	client, mockRunner, _ := refreshFailureFixture(t, false)
 	mockRunner.RefreshErr = fmt.Errorf("refresh: %w", sysext.ErrActivationIncomplete)
+	asHost(t, client, mockRunner)
 
 	result, err := client.EnableFeature(t.Context(), "testfeature", EnableFeatureOptions{Now: true})
 
@@ -1702,8 +1707,8 @@ func TestEnableFeature_Now_IncompleteActivation_SaysReboot(t *testing.T) {
 	if result.RefreshError == "" || result.Error != result.RefreshError {
 		t.Errorf("RefreshError=%q Error=%q", result.RefreshError, result.Error)
 	}
-	want := fmt.Sprintf("Feature 'testfeature' enabled and %d extension(s) downloaded and merged, but activation did not finish (the sysext accounts may be missing); reboot to finish it", len(result.DownloadedFiles))
-	if result.NextActionMessage != want {
+	want := "On this system now: testext: version 1.0.0 merged, version 1.0.0 linked, on disk: testext_1.0.0.raw. The refresh ran, but activation did not finish (the sysext accounts may be missing); reboot to finish it."
+	if !strings.HasSuffix(result.NextActionMessage, want) {
 		t.Errorf("NextActionMessage = %q, want %q", result.NextActionMessage, want)
 	}
 }
@@ -1763,6 +1768,7 @@ func TestDisableFeature_Now_IncompleteActivation_SaysReboot(t *testing.T) {
 		t.Fatalf("write installed image: %v", err)
 	}
 	mockRunner.RefreshErr = fmt.Errorf("refresh: %w", sysext.ErrActivationIncomplete)
+	asHost(t, client, mockRunner)
 
 	result, err := client.DisableFeature(t.Context(), "testfeature", DisableFeatureOptions{Now: true, Force: true})
 
@@ -1775,8 +1781,8 @@ func TestDisableFeature_Now_IncompleteActivation_SaysReboot(t *testing.T) {
 	if result.RefreshError == "" || result.Error != result.RefreshError {
 		t.Errorf("RefreshError=%q Error=%q", result.RefreshError, result.Error)
 	}
-	want := fmt.Sprintf("Feature 'testfeature' disabled and %d extension file(s) removed; the remaining extensions are merged, but activation did not finish (the sysext accounts may be missing); reboot to finish it", len(result.RemovedFiles))
-	if result.NextActionMessage != want {
+	want := "On this system now: testext: not merged, not linked, no image on disk. The refresh ran, but activation did not finish (the sysext accounts may be missing); reboot to finish it."
+	if !strings.HasSuffix(result.NextActionMessage, want) {
 		t.Errorf("NextActionMessage = %q, want %q", result.NextActionMessage, want)
 	}
 }
@@ -1800,8 +1806,8 @@ func TestDisableFeature_Now_RefreshFailure_DoesNotClaimUnmerged(t *testing.T) {
 	if result.Success {
 		t.Error("Success must be false")
 	}
-	want := fmt.Sprintf("Feature 'testfeature' disabled and %d extension file(s) removed, but systemd-sysext refresh failed after unmerge: the remaining extensions may be unmerged; run 'systemd-sysext refresh' (or reboot) to re-merge them", len(result.RemovedFiles))
-	if result.NextActionMessage != want {
+	want := "On this system now: testext: not merged, not linked, no image on disk. The systemd-sysext refresh failed after the unmerge, so extensions of this system may be unmerged; run 'systemd-sysext refresh' (or reboot) to merge what is linked."
+	if !strings.HasSuffix(result.NextActionMessage, want) {
 		t.Errorf("NextActionMessage = %q, want %q", result.NextActionMessage, want)
 	}
 	if strings.Contains(result.NextActionMessage, "currently unmerged") {

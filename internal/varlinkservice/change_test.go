@@ -232,29 +232,29 @@ func TestEnableFeatureReportsWhatHappened(t *testing.T) {
 		{name: "setting only", wantSaved: true},
 		{
 			name: "already on the disk", options: `,"now":true`, prepare: onDisk,
-			wantSaved: true, wantLinked: true, wantRelinked: []string{"a@1"}, wantAdvice: "Feature 'a' enabled and 1 extension(s) linked that were already on disk",
+			wantSaved: true, wantLinked: true, wantRelinked: []string{"a@1"}, wantAdvice: "Feature 'a' enabled. On this system now: a: version 1 merged, version 1 linked, on disk: a_1.raw.",
 		},
 		{
 			name: "already on the disk, refresh fails", options: `,"now":true`, prepare: onDisk, refresh: "exit 1",
-			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textEnableRefresh,
+			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textChangeRefresh,
 			wantSaved: true, wantLinked: true, wantRelinked: []string{"a@1"}, wantReboot: true,
-			wantAdvice: "Feature 'a' enabled and 1 extension(s) linked that were already on disk, but systemd-sysext refresh failed",
+			wantAdvice: "Feature 'a' enabled. On this system now: a: not merged, version 1 linked, on disk: a_1.raw. The systemd-sysext refresh failed",
 		},
 		{
 			name: "already linked", options: `,"now":true`, prepare: func(h *limitHost) { h.install(false) },
-			wantSaved: true, wantLinked: true, wantAdvice: "Feature 'a' enabled. Nothing was downloaded or linked: 1 extension(s) were already installed",
+			wantSaved: true, wantLinked: true, wantAdvice: "Feature 'a' enabled. On this system now: a: version 1 merged, version 1 linked, on disk: a_1.raw.",
 		},
 		{
 			name: "no extensions", options: `,"now":true`, prepare: noTransfer,
-			wantSaved: true, wantAdvice: "Feature 'a' enabled. Nothing was downloaded or linked: no extensions belong to it",
+			wantSaved: true, wantAdvice: "Feature 'a' enabled. No extensions belong to it.",
 		},
 		{
 			name: "overridden", options: `,"now":true`, prepare: func(h *limitHost) { h.override("false") },
-			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textNotInEffect, wantSaved: true, wantNoRequest: true,
+			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textOverridden, wantSaved: true, wantNoRequest: true,
 		},
 		{
 			name: "setting only, overridden", prepare: func(h *limitHost) { h.override("false") },
-			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textNotInEffect, wantSaved: true, wantNoRequest: true,
+			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textOverridden, wantSaved: true, wantNoRequest: true,
 		},
 		{name: "installed", options: `,"now":true`, wantSaved: true, wantLinked: true, wantDownloaded: []string{"a@1"}},
 		{
@@ -280,12 +280,12 @@ func TestEnableFeatureReportsWhatHappened(t *testing.T) {
 		},
 		{
 			name: "refresh fails", options: `,"now":true`, refresh: "exit 1",
-			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textEnableRefresh,
+			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textChangeRefresh,
 			wantSaved: true, wantLinked: true, wantDownloaded: []string{"a@1"}, wantReboot: true,
 		},
 		{
 			name: "activation fails", options: `,"now":true`, sysusers: "exit 1",
-			wantName: "org.frostyard.Updex.FeatureActivationIncomplete", wantMessage: textEnableActivation,
+			wantName: "org.frostyard.Updex.FeatureActivationIncomplete", wantMessage: textChangeActivation,
 			wantSaved: true, wantLinked: true, wantDownloaded: []string{"a@1"}, wantReboot: true,
 		},
 		{
@@ -375,29 +375,29 @@ func TestDisableFeatureReportsWhatHappened(t *testing.T) {
 		wantUnmerged, wantReboot bool
 		wantAdvice               string
 	}{
-		{name: "not active, but forced", options: force, wantSaved: true, wantRemoved: true, wantUnmerged: true, wantAdvice: "Feature 'a' disabled and 1 extension file(s) removed."},
-		{name: "no extensions", options: now, prepare: noTransfer, wantSaved: true, wantAdvice: "Feature 'a' disabled. No extension files were removed."},
-		{name: "no extensions, but forced", options: force, prepare: noTransfer, wantSaved: true, wantAdvice: "Feature 'a' disabled. No extension files were removed."},
+		{name: "not active, but forced", options: force, wantSaved: true, wantRemoved: true, wantUnmerged: true, wantAdvice: "Feature 'a' disabled. On this system now: a: not merged, not linked, no image on disk."},
+		{name: "no extensions", options: now, prepare: noTransfer, wantSaved: true, wantAdvice: "Feature 'a' disabled. No extensions belong to it."},
+		{name: "no extensions, but forced", options: force, prepare: noTransfer, wantSaved: true, wantAdvice: "Feature 'a' disabled. No extensions belong to it."},
 		{
 			name: "overridden", options: now, prepare: func(h *limitHost) { h.override("true") },
-			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textNotInEffect, wantSaved: true,
+			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textOverridden, wantSaved: true,
 		},
 		{
 			name: "setting only, overridden", prepare: func(h *limitHost) { h.override("true") },
-			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textNotInEffect, wantSaved: true,
+			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textOverridden, wantSaved: true,
 		},
 		{
 			name: "link cannot be removed", options: now, prepare: keepLink,
-			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textUnlinkFailed, wantSaved: true, wantRemoved: true, wantUnmerged: true,
-			wantAdvice: "Feature 'a' disabled and 1 extension file(s) removed. The systemd-sysext link of a could not be removed",
+			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textRemoveFailed, wantSaved: true, wantRemoved: true, wantUnmerged: true,
+			wantAdvice: "Feature 'a' disabled. On this system now: a: merged (version not known), something else is in place of its link, no image on disk. The link of a was not removed",
 		},
 		{
 			name: "link cannot be removed, active", options: force, active: true, prepare: keepLink,
-			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textUnlinkFailed, wantSaved: true, wantRemoved: true, wantUnmerged: true, wantReboot: true,
+			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textRemoveFailed, wantSaved: true, wantRemoved: true, wantUnmerged: true, wantReboot: true,
 		},
 		{
 			name: "link cannot be removed, refresh fails", options: now, prepare: keepLink, refresh: `[ "$1" = refresh ] && exit 1`,
-			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textUnlinkRefresh, wantSaved: true, wantRemoved: true, wantUnmerged: true, wantReboot: true,
+			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textRemoveNoRefresh, wantSaved: true, wantRemoved: true, wantUnmerged: true, wantReboot: true,
 		},
 		{name: "setting only", active: true, wantSaved: true},
 		{name: "removed", options: now, wantSaved: true, wantRemoved: true, wantUnmerged: true},
@@ -405,11 +405,11 @@ func TestDisableFeatureReportsWhatHappened(t *testing.T) {
 		{name: "active and forced", options: force, active: true, wantSaved: true, wantRemoved: true, wantUnmerged: true, wantReboot: true},
 		{
 			name: "refresh fails", options: force, active: true, refresh: `[ "$1" = refresh ] && exit 1`,
-			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textDisableRefresh, wantSaved: true, wantRemoved: true, wantUnmerged: true, wantReboot: true,
+			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textChangeRefresh, wantSaved: true, wantRemoved: true, wantUnmerged: true, wantReboot: true,
 		},
 		{
 			name: "activation fails", options: force, active: true, sysusers: "exit 1",
-			wantName: "org.frostyard.Updex.FeatureActivationIncomplete", wantMessage: textDisableActivate, wantSaved: true, wantRemoved: true, wantUnmerged: true, wantReboot: true,
+			wantName: "org.frostyard.Updex.FeatureActivationIncomplete", wantMessage: textChangeActivation, wantSaved: true, wantRemoved: true, wantUnmerged: true, wantReboot: true,
 		},
 		{
 			name: "unmerge fails", options: force, active: true, refresh: `[ "$1" = unmerge ] && exit 1`,
@@ -417,7 +417,7 @@ func TestDisableFeatureReportsWhatHappened(t *testing.T) {
 		},
 		{
 			name: "one file cannot be removed", options: force, active: true, prepare: keepOne,
-			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textRemoveFailed, wantSaved: true, wantRemoved: true, wantUnmerged: true, wantReboot: true,
+			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textRemoveNoRefresh, wantSaved: true, wantRemoved: true, wantUnmerged: true, wantReboot: true,
 		},
 		{
 			name: "refresh is not safe", options: now,
@@ -593,7 +593,7 @@ func TestAStartedChangeFinishesWithoutTheClient(t *testing.T) {
 		t.Errorf("setting %q, linked %v", h.setting(), h.linked("a"))
 	}
 	h.wantRefresh()
-	if journal := c.log.String(); !strings.Contains(journal, "Feature 'a' enabled and 1 extension(s) downloaded") {
+	if journal := c.log.String(); !strings.Contains(journal, "Feature 'a' enabled. On this system now: a: version 1 merged, version 1 linked") {
 		t.Errorf("the journal does not say how it ended:\n%s", journal)
 	}
 }

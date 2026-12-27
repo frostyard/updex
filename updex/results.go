@@ -349,15 +349,24 @@ type FeatureActionResult struct {
 	RemovedFiles      []string `json:"removed_files,omitzero"`
 	DownloadedFiles   []string `json:"downloaded_files,omitzero"`
 	DryRun            bool     `json:"dry_run,omitempty"`
-	Unmerged          bool     `json:"unmerged,omitempty"`
+	// Unmerged reports that a disable with Now unmerged every extension of the
+	// host for the removal. State says what is merged now.
+	Unmerged bool `json:"unmerged,omitempty"`
+	// State is what the host has after the action: also after an error, but
+	// only when the setting was saved (DropIn), and never in a dry run. It is
+	// read from the host, not derived from the steps of the action.
+	// NextActionMessage says the same in words.
+	State *FeatureState `json:"state,omitempty"`
 	// LinkedFiles lists, for an enable with Now, the images that were already
 	// on disk and are linked now, as component@version. DownloadedFiles has the
 	// new ones.
 	LinkedFiles []string `json:"linked_files,omitzero"`
-	// NotLinked lists, for an enable with Now, the images that were
-	// downloaded but not linked because they need a newer base image than the
-	// one that boots next (ADR-0016): "<component> of feature <name> needs
-	// image >= <value>". The feature's old links stay. It is not an error.
+	// NotLinked lists, for an enable with Now, every image that was to be
+	// linked and is on disk, but that the link does not name: "<component> of
+	// feature <name> " and why. An image needs a newer base image than the one
+	// that boots next ("needs image >= <value>", ADR-0016), or it waits for
+	// another extension of the feature, because they link together. That alone
+	// is not an error.
 	NotLinked []string `json:"not_linked,omitzero"`
 	// Inactive lists, for an enable with Now, the transfers associated with
 	// the feature that were not downloaded, or in a dry run would not be,
@@ -367,7 +376,8 @@ type FeatureActionResult struct {
 	Inactive []InactiveTransfer `json:"inactive,omitzero"`
 	// Kept lists, for a disable with Now, the transfers that were not removed
 	// (in a dry run: would not be) because another enabled feature still
-	// activates them. Their links, images and merged state are untouched. See
+	// activates them. Their links and images are untouched, but the unmerge and
+	// the refresh include them: State says whether they are merged. See
 	// KeptTransfer.
 	Kept []KeptTransfer `json:"kept,omitzero"`
 	// RefreshError is set when every requested filesystem change succeeded
@@ -389,17 +399,73 @@ type FeatureActionResult struct {
 	// feature is enabled and linked for the next boot, so it takes effect at
 	// the next boot instead. It is not an error.
 	RefreshSkipped string `json:"refresh_skipped,omitempty"`
-	// RebootRequired reports that what the action did takes effect only after
-	// a reboot: the refresh failed, was skipped, or did not follow a new link
-	// or an unmerge, or a disable with Now and Force has removed extensions
-	// that were active or may have been. It is also set when the unmerge
-	// failed, because the merge state is then not known. A dry run never sets
-	// it.
+	// RebootRequired reports that a reboot is needed before everything takes
+	// effect: the refresh or the unmerge failed, no refresh followed an
+	// unmerge, a disable with Now and Force removed extensions that were
+	// active or may have been, or an enable with Now ends without a refresh
+	// while a linked extension of the feature is not merged, or this could not
+	// be confirmed. A dry run never sets it.
 	RebootRequired bool `json:"reboot_required,omitempty"`
 	// ErrorClass is the class of the failed installation of an enable with
 	// Now, one of the error_class values of the last-run record. It is empty
 	// for every other failure.
 	ErrorClass string `json:"-"`
+}
+
+// The values of FeatureState.Setting.
+const (
+	SettingEnabled  = "enabled"
+	SettingDisabled = "disabled"
+	// SettingUnknown: the setting was saved, but its effect could not be
+	// confirmed, or was not looked at.
+	SettingUnknown = "unknown"
+)
+
+// The values of ExtensionState.Link.
+const (
+	LinkNone   = "none"   // nothing is there
+	LinkImage  = "image"  // a link to an image of the extension, see LinkedVersion
+	LinkBroken = "broken" // a link to a file that does not exist
+	LinkOther  = "other"  // anything else, such as a directory, which systemd-sysext may load
+)
+
+// The values of ExtensionState.Unconfirmed: the JSON names of the fields.
+const (
+	FieldRunningVersion = "running_version"
+	FieldLink           = "link"
+	FieldImages         = "images"
+)
+
+// FeatureState is what the host has of a feature, read after an action.
+type FeatureState struct {
+	// Setting is the effective setting of the feature, with every drop-in:
+	// SettingEnabled, SettingDisabled or SettingUnknown.
+	Setting string `json:"setting"`
+	// Extensions has every transfer associated with the feature, also one
+	// that waits for or is kept by another feature.
+	Extensions []ExtensionState `json:"extensions"`
+}
+
+// ExtensionState is what the host has of one extension.
+type ExtensionState struct {
+	// Component is the transfer's component name.
+	Component string `json:"component"`
+	// RunningVersion is the version merged now. Empty when it is not merged,
+	// sysext.UnknownVersion when it is merged without a recorded version.
+	RunningVersion string `json:"running_version"`
+	// Link is what is at the place of the systemd-sysext link: LinkNone,
+	// LinkImage, LinkBroken or LinkOther.
+	Link string `json:"link"`
+	// LinkedVersion is the version that the link names, with LinkImage.
+	LinkedVersion string `json:"linked_version"`
+	// Images has the file names of the images on disk, of every suite.
+	Images []string `json:"images"`
+	// Unconfirmed names the fields above that could not be read:
+	// FieldRunningVersion, FieldLink (also LinkedVersion) or FieldImages. An
+	// empty value of such a field says nothing.
+	Unconfirmed []string `json:"unconfirmed,omitzero"`
+
+	versions []string // of Images, without other suites
 }
 
 // RollbackTransfer reports what RollbackFeature did, or would do, for one

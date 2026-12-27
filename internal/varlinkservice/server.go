@@ -313,7 +313,7 @@ func (s *Service) enableFeature(ctx context.Context, conn *net.UnixConn, gone <-
 	var opts updex.EnableFeatureOptions
 	op := operation{action: actionChange, run: func(ctx context.Context) *reply {
 		result, err := s.Enable(ctx, feature, opts)
-		return s.changed(ctx, "enabled", result, err)
+		return s.changed(ctx, result, err)
 	}}
 	if invalid := readParameters(parameters, map[string]any{
 		"feature": &feature, "now": &opts.Now, interactiveParameter: &op.interactive,
@@ -332,7 +332,7 @@ func (s *Service) disableFeature(ctx context.Context, conn *net.UnixConn, gone <
 	var opts updex.DisableFeatureOptions
 	op := operation{action: actionChange, run: func(ctx context.Context) *reply {
 		result, err := s.Disable(ctx, feature, opts)
-		return s.changed(ctx, "disabled", result, err)
+		return s.changed(ctx, result, err)
 	}}
 	if invalid := readParameters(parameters, map[string]any{
 		"feature": &feature, "now": &opts.Now, "force": &opts.Force, interactiveParameter: &op.interactive,
@@ -379,18 +379,18 @@ func (s *Service) runUpdate(ctx context.Context) *reply {
 }
 
 // changed makes the reply about a feature that was to be enabled or disabled.
-// done is the word for that.
-func (s *Service) changed(ctx context.Context, done string, result *updex.FeatureActionResult, err error) *reply {
+func (s *Service) changed(ctx context.Context, result *updex.FeatureActionResult, err error) *reply {
 	if err == nil {
 		s.Log.Printf("%s", redact(result.NextActionMessage))
 		return &reply{Parameters: changeReply{Result: publicChange(*result)}}
 	}
 	cause := redact(err.Error())
-	name, message := changeFailure(done, *result, err, ctx.Err())
+	name, message := changeFailure(*result, err, ctx.Err())
 	if result.DropIn == "" {
 		s.Log.Printf("Nothing was changed: %s", cause)
 	} else {
-		s.Log.Printf("The feature %q is %s, but not everything was done: %s", result.Feature, done, cause)
+		s.Log.Printf("The setting of %q was saved, but not everything was done: %s", result.Feature, cause)
+		s.Log.Printf("%s", redact(result.NextActionMessage))
 	}
 	if message == "" {
 		return &reply{Error: name, Parameters: struct{}{}}
