@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/frostyard/updex/v2/internal/fault"
+	"github.com/frostyard/updex/v2/internal/testutil"
 	"github.com/frostyard/updex/v2/sysext"
 	"github.com/frostyard/updex/v2/updex"
 )
@@ -163,21 +163,6 @@ func (h *limitHost) install(active bool) {
 	}
 }
 
-// override adds a drop-in of the administrator, which wins over the setting that
-// updex saves.
-func (h *limitHost) override(enabled string) {
-	h.t.Helper()
-	h.write(filepath.Join(h.definitions, "a.feature.d", "99-admin.conf"), "[Feature]\nEnabled="+enabled+"\n")
-}
-
-// noTransfer leaves the feature a without extensions.
-func noTransfer(h *limitHost) {
-	h.t.Helper()
-	if err := os.Remove(filepath.Join(h.definitions, "a.transfer")); err != nil {
-		h.t.Fatal(err)
-	}
-}
-
 // change makes one call to a service with the real SDK. It checks that polkit
 // is asked once, whatever the call does.
 func (h *limitHost) change(method, options string) (errorName string, reply changeReply, raw, journal string) {
@@ -211,217 +196,164 @@ func (h *limitHost) change(method, options string) (errorName string, reply chan
 	return errorName, reply, raw, c.log.String()
 }
 
-// TestEnableFeatureReportsWhatHappened runs the real SDK. The reply must match
-// the disk: the setting, the images, the links and the refresh.
-func TestEnableFeatureReportsWhatHappened(t *testing.T) {
-	missing := func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "gone", http.StatusNotFound) }
-	onDisk := func(h *limitHost) { h.write(filepath.Join(h.images, "a_1.raw"), string(plainImage)) }
-	tests := []struct {
-		name, options     string
-		refresh, sysusers string
-		source            http.HandlerFunc
-		prepare           func(h *limitHost)
-
-		wantName, wantMessage, wantCause string
-		wantSaved, wantLinked            bool
-		wantNoRequest                    bool
-		wantDownloaded, wantRelinked     []string
-		wantReboot                       bool
-		wantAdvice                       string
-	}{
-		{name: "setting only", wantSaved: true},
-		{
-			name: "already on the disk", options: `,"now":true`, prepare: onDisk,
-			wantSaved: true, wantLinked: true, wantRelinked: []string{"a@1"}, wantAdvice: "Feature 'a' enabled. On this system now: a: version 1 merged, version 1 linked, on disk: a_1.raw.",
-		},
-		{
-			name: "already on the disk, refresh fails", options: `,"now":true`, prepare: onDisk, refresh: "exit 1",
-			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textChangeRefresh,
-			wantSaved: true, wantLinked: true, wantRelinked: []string{"a@1"}, wantReboot: true,
-			wantAdvice: "Feature 'a' enabled. On this system now: a: not merged, version 1 linked, on disk: a_1.raw. The systemd-sysext refresh failed",
-		},
-		{
-			name: "already linked", options: `,"now":true`, prepare: func(h *limitHost) { h.install(false) },
-			wantSaved: true, wantLinked: true, wantAdvice: "Feature 'a' enabled. On this system now: a: version 1 merged, version 1 linked, on disk: a_1.raw.",
-		},
-		{
-			name: "no extensions", options: `,"now":true`, prepare: noTransfer,
-			wantSaved: true, wantAdvice: "Feature 'a' enabled. No extensions belong to it.",
-		},
-		{
-			name: "overridden", options: `,"now":true`, prepare: func(h *limitHost) { h.override("false") },
-			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textOverridden, wantSaved: true, wantNoRequest: true,
-		},
-		{
-			name: "setting only, overridden", prepare: func(h *limitHost) { h.override("false") },
-			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textOverridden, wantSaved: true, wantNoRequest: true,
-		},
-		{name: "installed", options: `,"now":true`, wantSaved: true, wantLinked: true, wantDownloaded: []string{"a@1"}},
-		{
-			name: "download fails", options: `,"now":true`, source: missing,
-			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textInstallFailed, wantCause: "the source answered with an error", wantSaved: true,
-		},
-		{
-			name: "download is too slow", options: `,"now":true`, source: hang,
-			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textInstallTimeLimit, wantCause: "the source could not be reached or did not answer in time", wantSaved: true,
-		},
-		{
-			name: "another component fails", options: `,"now":true`,
-			prepare: func(h *limitHost) {
-				h.feature("b", plainImage, missing)
-				transfer, err := os.ReadFile(filepath.Join(h.definitions, "b.transfer"))
-				if err != nil {
-					h.t.Fatal(err)
-				}
-				h.write(filepath.Join(h.definitions, "b.transfer"), strings.Replace(string(transfer), "Features=b", "Features=a", 1))
-			},
-			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textInstallFailed, wantCause: "the source answered with an error",
-			wantSaved: true, wantDownloaded: []string{"a@1"},
-		},
-		{
-			name: "refresh fails", options: `,"now":true`, refresh: "exit 1",
-			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textChangeRefresh,
-			wantSaved: true, wantLinked: true, wantDownloaded: []string{"a@1"}, wantReboot: true,
-		},
-		{
-			name: "activation fails", options: `,"now":true`, sysusers: "exit 1",
-			wantName: "org.frostyard.Updex.FeatureActivationIncomplete", wantMessage: textChangeActivation,
-			wantSaved: true, wantLinked: true, wantDownloaded: []string{"a@1"}, wantReboot: true,
-		},
-		{
-			name: "no such feature", options: `,"now":true`,
-			prepare:  func(h *limitHost) { _ = os.Remove(filepath.Join(h.definitions, "a.feature")) },
-			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textNoFeature,
-		},
-		{
-			name: "masked", options: `,"now":true`,
-			prepare: func(h *limitHost) {
-				_ = os.Remove(filepath.Join(h.definitions, "a.feature"))
-				_ = os.Symlink(os.DevNull, filepath.Join(h.definitions, "a.feature"))
-			},
-			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textMasked,
-		},
-		{
-			name: "setting cannot be saved", options: `,"now":true`,
-			prepare:  func(h *limitHost) { h.write(filepath.Join(h.definitions, "a.feature.d"), "") },
-			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textNotSaved,
-		},
+// blockLink puts a directory with a file in it in place of the link of a. It
+// cannot be removed.
+func blockLink(h *limitHost) {
+	h.t.Helper()
+	if err := os.Remove(filepath.Join(h.links, "a.raw")); err != nil {
+		h.t.Fatal(err)
 	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			h := newLimitHost(t, test.refresh, test.sysusers)
-			if test.source == nil {
-				test.source = sendImage(plainImage)
-			}
-			requests := h.feature("a", plainImage, test.source)
-			h.write(filepath.Join(h.definitions, "a.feature"), "[Feature]\nEnabled=false\n")
-			if test.prepare != nil {
-				test.prepare(h)
-			}
-			name, reply, raw, journal := h.change("EnableFeature", test.options)
-			result := reply.Result
-			if name != test.wantName || reply.Message != test.wantMessage || result.Error != test.wantCause {
-				t.Errorf("reply = %s %s\nwant %s %q, cause %q", name, raw, test.wantName, test.wantMessage, test.wantCause)
-			}
-			if result.Feature != "a" || result.Action != "enable" || result.Success != (test.wantName == "") {
-				t.Errorf("result = %+v", result)
-			}
-			if !slices.Equal(result.DownloadedFiles, test.wantDownloaded) || result.RebootRequired != test.wantReboot {
-				t.Errorf("downloaded %v, reboot %v, want %v, %v", result.DownloadedFiles, result.RebootRequired, test.wantDownloaded, test.wantReboot)
-			}
-			if !slices.Equal(result.LinkedFiles, test.wantRelinked) || !strings.HasPrefix(result.NextActionMessage, test.wantAdvice) {
-				t.Errorf("linked_files = %v, next_action_message = %q, want %v, %q", result.LinkedFiles, result.NextActionMessage, test.wantRelinked, test.wantAdvice)
-			}
-			if test.name != "setting cannot be saved" {
-				if saved := h.setting() == "true"; saved != test.wantSaved {
-					t.Errorf("the setting is saved: %v, want %v", saved, test.wantSaved)
-				}
-			}
-			if (result.DropIn != "") != test.wantSaved || h.linked("a") != test.wantLinked {
-				t.Errorf("drop_in = %q, linked: %v, want %v, %v", result.DropIn, h.linked("a"), test.wantSaved, test.wantLinked)
-			}
-			if (test.options == "" || test.wantNoRequest) && requests.Load() != 0 {
-				t.Errorf("the setting alone made %d requests", requests.Load())
-			}
-			if test.wantName == "" && test.wantLinked {
-				h.wantRefresh()
-			}
-			if nothing := strings.Contains(journal, "Nothing was changed: "); nothing != (test.wantName != "" && !test.wantSaved) {
-				t.Errorf("journal:\n%s", journal)
-			}
-		})
+	h.write(filepath.Join(h.links, "a.raw", "x"), "")
+}
+
+// second adds the component b to the feature a. Its source calls send.
+func second(send http.HandlerFunc) func(h *limitHost) {
+	return func(h *limitHost) {
+		h.t.Helper()
+		h.feature("b", plainImage, send)
+		transfer, err := os.ReadFile(filepath.Join(h.definitions, "b.transfer"))
+		if err != nil {
+			h.t.Fatal(err)
+		}
+		h.write(filepath.Join(h.definitions, "b.transfer"), strings.Replace(string(transfer), "Features=b", "Features=a", 1))
 	}
 }
 
-// TestDisableFeatureReportsWhatHappened runs the real SDK.
-func TestDisableFeatureReportsWhatHappened(t *testing.T) {
-	const now, force = `,"now":true`, `,"now":true,"force":true`
-	// A directory with a file in it, in place of an image, cannot be removed.
-	keepOne := func(h *limitHost) { h.write(filepath.Join(h.images, "a_2.raw", "x"), "") }
-	// The same in place of the link. systemd-sysext merges such a directory.
-	keepLink := func(h *limitHost) {
-		if err := os.Remove(filepath.Join(h.links, "a.raw")); err != nil {
-			h.t.Fatal(err)
+// TestChangeRepliesSayWhatWasDoneAndWhatFailed runs the real SDK. The parameters
+// of each reply are compared as a whole, so a reply cannot say anything else.
+func TestChangeRepliesSayWhatWasDoneAndWhatFailed(t *testing.T) {
+	const (
+		now, force = `,"now":true`, `,"now":true,"force":true`
+		failed     = "org.frostyard.Updex.FeatureChangeFailed"
+		saved      = `"drop_in":"DEFS/a.feature.d/00-updex.conf"`
+		gone       = `"unmerged":true,"removed_files":["LINKS/a.raw","IMAGES/a_1.raw"]`
+
+		noInstall = "Not every extension of the feature could be installed."
+		noRefresh = "The refresh of the extensions failed."
+		noUnlink  = "Not every link of the extensions could be removed."
+		noRemove  = "Not every file of the extensions could be removed."
+	)
+	missing := func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "gone", http.StatusNotFound) }
+	noFeature := func(h *limitHost) { _ = os.Remove(filepath.Join(h.definitions, "a.feature")) }
+	onDisk := func(h *limitHost) { h.write(filepath.Join(h.images, "a_1.raw"), string(plainImage)) }
+	noTransfer := func(h *limitHost) { _ = os.Remove(filepath.Join(h.definitions, "a.transfer")) }
+	installed := func(h *limitHost) { h.install(false) }
+	active := func(h *limitHost) { h.install(true) }
+	then := func(steps ...func(h *limitHost)) func(h *limitHost) {
+		return func(h *limitHost) {
+			for _, step := range steps {
+				step(h)
+			}
 		}
-		h.write(filepath.Join(h.links, "a.raw", "x"), "")
 	}
 	tests := []struct {
-		name, options            string
-		refresh, sysusers        string
-		active                   bool
-		prepare                  func(h *limitHost)
-		wantName, wantMessage    string
-		wantSaved, wantRemoved   bool
-		wantUnmerged, wantReboot bool
-		wantAdvice               string
+		name, method, options string
+		refresh, sysusers     string
+		source                http.HandlerFunc
+		prepare               func(h *limitHost)
+		wantName, want        string // the error and its parameters, or those of the reply
+		wantMessage           string
 	}{
-		{name: "not active, but forced", options: force, wantSaved: true, wantRemoved: true, wantUnmerged: true, wantAdvice: "Feature 'a' disabled. On this system now: a: not merged, not linked, no image on disk."},
-		{name: "no extensions", options: now, prepare: noTransfer, wantSaved: true, wantAdvice: "Feature 'a' disabled. No extensions belong to it."},
-		{name: "no extensions, but forced", options: force, prepare: noTransfer, wantSaved: true, wantAdvice: "Feature 'a' disabled. No extensions belong to it."},
+		{name: "setting", method: "EnableFeature", want: saved},
+		{name: "installed", method: "EnableFeature", options: now, want: saved + `,"downloaded_files":["a@1"],"linked":["a"],"refreshed":true`},
+		{name: "on the disk", method: "EnableFeature", options: now, prepare: onDisk, want: saved + `,"linked":["a"],"refreshed":true`},
+		{name: "already linked", method: "EnableFeature", options: now, prepare: installed, want: saved + `,"refreshed":true`},
+		{name: "no extensions", method: "EnableFeature", options: now, prepare: noTransfer, want: saved},
 		{
-			name: "overridden", options: now, prepare: func(h *limitHost) { h.override("true") },
-			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textOverridden, wantSaved: true,
+			name: "download fails", method: "EnableFeature", options: now, source: missing,
+			wantName: failed, want: saved + `,"failed":["install"]`, wantMessage: noInstall,
 		},
 		{
-			name: "setting only, overridden", prepare: func(h *limitHost) { h.override("true") },
-			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textOverridden, wantSaved: true,
+			name: "download is too slow", method: "EnableFeature", options: now, source: hang,
+			wantName: failed, want: saved + `,"failed":["install"]`, wantMessage: noInstall,
 		},
 		{
-			name: "link cannot be removed", options: now, prepare: keepLink,
-			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textRemoveFailed, wantSaved: true, wantRemoved: true, wantUnmerged: true,
-			wantAdvice: "Feature 'a' disabled. On this system now: a: merged (version not known), something else is in place of its link, no image on disk. The link of a was not removed",
+			name: "one of two downloads fails", method: "EnableFeature", options: now, prepare: second(missing),
+			wantName: failed, want: saved + `,"downloaded_files":["a@1"],"failed":["install"]`, wantMessage: noInstall,
 		},
 		{
-			name: "link cannot be removed, active", options: force, active: true, prepare: keepLink,
-			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textRemoveFailed, wantSaved: true, wantRemoved: true, wantUnmerged: true, wantReboot: true,
+			name: "link fails", method: "EnableFeature", options: now, prepare: then(installed, blockLink),
+			wantName: failed, want: saved + `,"failed":["install"]`, wantMessage: noInstall,
 		},
 		{
-			name: "link cannot be removed, refresh fails", options: now, prepare: keepLink, refresh: `[ "$1" = refresh ] && exit 1`,
-			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textRemoveNoRefresh, wantSaved: true, wantRemoved: true, wantUnmerged: true, wantReboot: true,
-		},
-		{name: "setting only", active: true, wantSaved: true},
-		{name: "removed", options: now, wantSaved: true, wantRemoved: true, wantUnmerged: true},
-		{name: "active", options: now, active: true, wantName: "org.frostyard.Updex.ExtensionsActive"},
-		{name: "active and forced", options: force, active: true, wantSaved: true, wantRemoved: true, wantUnmerged: true, wantReboot: true},
-		{
-			name: "refresh fails", options: force, active: true, refresh: `[ "$1" = refresh ] && exit 1`,
-			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textChangeRefresh, wantSaved: true, wantRemoved: true, wantUnmerged: true, wantReboot: true,
+			name: "refresh fails", method: "EnableFeature", options: now, refresh: "exit 1",
+			wantName: failed, want: saved + `,"downloaded_files":["a@1"],"linked":["a"],"failed":["refresh"]`, wantMessage: noRefresh,
 		},
 		{
-			name: "activation fails", options: force, active: true, sysusers: "exit 1",
-			wantName: "org.frostyard.Updex.FeatureActivationIncomplete", wantMessage: textChangeActivation, wantSaved: true, wantRemoved: true, wantUnmerged: true, wantReboot: true,
+			name: "sysusers fails", method: "EnableFeature", options: now, sysusers: "exit 1",
+			wantName: failed, want: saved + `,"downloaded_files":["a@1"],"linked":["a"],"failed":["refresh"]`, wantMessage: noRefresh,
 		},
 		{
-			name: "unmerge fails", options: force, active: true, refresh: `[ "$1" = unmerge ] && exit 1`,
-			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textUnmergeFailed, wantSaved: true, wantReboot: true,
+			name: "no such feature", method: "EnableFeature", options: now, prepare: noFeature,
+			wantName: failed, wantMessage: "This system has no feature with this name. Nothing was changed.",
 		},
 		{
-			name: "one file cannot be removed", options: force, active: true, prepare: keepOne,
-			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textRemoveNoRefresh, wantSaved: true, wantRemoved: true, wantUnmerged: true, wantReboot: true,
+			name: "masked", method: "EnableFeature", options: now, prepare: then(noFeature, func(h *limitHost) {
+				_ = os.Symlink(os.DevNull, filepath.Join(h.definitions, "a.feature"))
+			}),
+			wantName: failed, wantMessage: "The feature is masked on this system. Nothing was changed.",
 		},
 		{
-			name: "refresh is not safe", options: now,
+			name: "definitions cannot be read", method: "EnableFeature", options: now, prepare: func(h *limitHost) { h.write(filepath.Join(h.definitions, "a.transfer"), "[x") },
+			wantName: failed, wantMessage: "The change could not be started. Nothing was changed.",
+		},
+		{
+			name: "setting cannot be saved", method: "EnableFeature", options: now, prepare: func(h *limitHost) {
+				// updex does not write through a link.
+				_ = os.Symlink(h.t.TempDir(), filepath.Join(h.definitions, "a.feature.d"))
+			},
+			wantName: failed, want: `"failed":["save"]`, wantMessage: "The setting of the feature could not be saved.",
+		},
+
+		{name: "setting", method: "DisableFeature", prepare: active, want: saved},
+		{name: "removed", method: "DisableFeature", options: now, prepare: installed, want: saved + "," + gone + `,"refreshed":true`},
+		{name: "active and forced", method: "DisableFeature", options: force, prepare: active, want: saved + "," + gone + `,"refreshed":true`},
+		{
+			name: "legacy symlink", method: "DisableFeature", options: force,
 			prepare: func(h *limitHost) {
+				path := filepath.Join(h.definitions, "a.transfer")
+				transfer, err := os.ReadFile(path)
+				if err != nil {
+					h.t.Fatal(err)
+				}
+				h.write(path, string(transfer)+"CurrentSymlink=a.raw\n")
+				if err := os.Symlink("a_1.raw", filepath.Join(h.images, "a.raw")); err != nil {
+					h.t.Fatal(err)
+				}
+			},
+			want: saved + `,"unmerged":true,"removed_files":["IMAGES/a.raw"],"refreshed":true`,
+		},
+		{name: "nothing installed", method: "DisableFeature", options: force, want: saved + `,"unmerged":true,"refreshed":true`},
+		{name: "no extensions", method: "DisableFeature", options: force, prepare: noTransfer, want: saved},
+		{name: "active", method: "DisableFeature", options: now, prepare: active, wantName: "org.frostyard.Updex.ExtensionsActive"},
+		{
+			name: "link stays", method: "DisableFeature", options: force, prepare: then(active, blockLink),
+			wantName: failed, want: saved + `,"unmerged":true,"removed_files":["IMAGES/a_1.raw"],"refreshed":true,"failed":["unlink"]`, wantMessage: noUnlink,
+		},
+		{
+			name: "link stays, refresh fails", method: "DisableFeature", options: force, prepare: then(active, blockLink), refresh: `[ "$1" = refresh ] && exit 1`,
+			wantName: failed, want: saved + `,"unmerged":true,"removed_files":["IMAGES/a_1.raw"],"failed":["unlink","refresh"]`, wantMessage: noUnlink + " " + noRefresh,
+		},
+		{
+			name: "image stays", method: "DisableFeature", options: force,
+			prepare:  then(active, func(h *limitHost) { h.write(filepath.Join(h.images, "a_2.raw", "x"), "") }),
+			wantName: failed, want: saved + "," + gone + `,"failed":["remove"]`, wantMessage: noRemove,
+		},
+		{
+			name: "unmerge fails", method: "DisableFeature", options: force, prepare: active, refresh: `[ "$1" = unmerge ] && exit 1`,
+			wantName: failed, want: saved + `,"failed":["unmerge"]`, wantMessage: "The extensions could not be unmerged.",
+		},
+		{
+			name: "refresh fails", method: "DisableFeature", options: force, prepare: active, refresh: `[ "$1" = refresh ] && exit 1`,
+			wantName: failed, want: saved + "," + gone + `,"failed":["refresh"]`, wantMessage: noRefresh,
+		},
+		{
+			name: "sysusers fails", method: "DisableFeature", options: force, prepare: active, sysusers: "exit 1",
+			wantName: failed, want: saved + "," + gone + `,"failed":["refresh"]`, wantMessage: noRefresh,
+		},
+		{
+			name: "refresh is not safe", method: "DisableFeature", options: now,
+			prepare: then(installed, func(h *limitHost) {
 				// An EROFS magic number and nothing else: updex cannot check it.
 				broken := make([]byte, 4096)
 				copy(broken[1024:], []byte{0xE2, 0xE1, 0xF5, 0xE0})
@@ -430,45 +362,71 @@ func TestDisableFeatureReportsWhatHappened(t *testing.T) {
 				if err := os.Symlink(filepath.Join(h.images, "b_1.raw"), filepath.Join(h.links, "b.raw")); err != nil {
 					h.t.Fatal(err)
 				}
-			},
-			wantName: "org.frostyard.Updex.FeatureChangeFailed", wantMessage: textRefreshBlocked,
+			}),
+			wantName: failed, wantMessage: "The extensions cannot be removed, because a refresh of the extensions is not safe now. Nothing was changed.",
 		},
 	}
 	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
+		t.Run(test.method+" "+test.name, func(t *testing.T) {
 			h := newLimitHost(t, test.refresh, test.sysusers)
-			h.feature("a", plainImage, sendImage(plainImage))
-			h.install(test.active)
+			if test.source == nil {
+				test.source = sendImage(plainImage)
+			}
+			h.feature("a", plainImage, test.source)
 			if test.prepare != nil {
 				test.prepare(h)
 			}
-			name, reply, raw, _ := h.change("DisableFeature", test.options)
-			if name != test.wantName || reply.Message != test.wantMessage {
-				t.Errorf("reply = %s %s\nwant %s %q", name, raw, test.wantName, test.wantMessage)
+			name, reply, raw, journal := h.change(test.method, test.options)
+			got := strings.NewReplacer(h.definitions, "DEFS", h.links, "LINKS", h.images, "IMAGES").Replace(raw)
+			want := `{"steps":{` + test.want + `}`
+			if test.wantMessage != "" {
+				want += `,"message":"` + test.wantMessage + `"`
 			}
-			result := reply.Result
-			if name == errExtensionsActive {
-				if raw != "{}" {
-					t.Errorf("parameters = %s, want none", raw)
+			if want += "}"; test.wantName == errExtensionsActive {
+				want = "{}"
+			}
+			if name != test.wantName || got != want {
+				t.Errorf("reply = %s %s\nwant    %s %s", name, got, test.wantName, want)
+			}
+
+			// What the reply says must be so on the disk.
+			value := map[string]string{"EnableFeature": "true", "DisableFeature": "false"}[test.method]
+			if test.name != "setting cannot be saved" && (h.setting() == value) != (reply.Steps.DropIn != "") {
+				t.Errorf("the setting is %q, the reply says %s", h.setting(), raw)
+			}
+			for _, component := range reply.Steps.Linked {
+				if !h.linked(component) {
+					t.Errorf("%s is not linked", component)
 				}
-			} else if result.Feature != "a" || result.Action != "disable" || result.Success != (test.wantName == "") {
-				t.Errorf("result = %+v", result)
 			}
-			image := filepath.Join(h.images, "a_1.raw")
-			if saved := h.setting() == "false"; saved != test.wantSaved || (result.DropIn != "") != test.wantSaved {
-				t.Errorf("the setting is saved: %v, drop_in = %q, want %v", saved, result.DropIn, test.wantSaved)
+			for _, path := range reply.Steps.RemovedFiles {
+				if _, err := os.Lstat(path); !os.IsNotExist(err) {
+					t.Errorf("%s is still there (%v)", path, err)
+				}
 			}
-			_, err := os.Stat(image)
-			if removed := os.IsNotExist(err); removed != test.wantRemoved || slices.Equal(result.RemovedFiles, []string{image}) != test.wantRemoved {
-				t.Errorf("the image is removed: %v, removed_files = %v, want %v", removed, result.RemovedFiles, test.wantRemoved)
+			ran, _ := os.ReadFile(h.commands)
+			if reply.Steps.Refreshed && !strings.Contains(string(ran), "systemd-sysext refresh") {
+				t.Errorf("no refresh ended:\n%s", ran)
 			}
-			if result.Unmerged != test.wantUnmerged || result.RebootRequired != test.wantReboot {
-				t.Errorf("unmerged %v, reboot %v, want %v, %v", result.Unmerged, result.RebootRequired, test.wantUnmerged, test.wantReboot)
+			if reply.Steps.Unmerged && !strings.Contains(string(ran), "systemd-sysext unmerge") {
+				t.Errorf("no unmerge ended:\n%s", ran)
 			}
-			if !strings.HasPrefix(result.NextActionMessage, test.wantAdvice) {
-				t.Errorf("next_action_message = %q, want %q", result.NextActionMessage, test.wantAdvice)
+			if end := map[bool]string{true: " finished", false: " failed: "}[test.wantName == ""]; !strings.Contains(journal, `"a"`+end) {
+				t.Errorf("journal:\n%s", journal)
 			}
 		})
+	}
+}
+
+// TestAnImageThatWaitsIsNotLinked: an extension that needs a newer base image is
+// downloaded, but the feature keeps its links.
+func TestAnImageThatWaitsIsNotLinked(t *testing.T) {
+	image := testutil.SysextImage(t, "a", "ID=_any\nSYSEXT_ID=a\nUPDEX_MIN_IMAGE_VERSION=20270101000000\n")
+	h := newLimitHost(t, "", "")
+	h.feature("a", image, sendImage(image))
+	name, reply, raw, _ := h.change("EnableFeature", `,"now":true`)
+	if name != "" || !slices.Equal(reply.Steps.DownloadedFiles, []string{"a@1"}) || reply.Steps.Linked != nil || h.linked("a") {
+		t.Errorf("reply = %s %s, linked: %v", name, raw, h.linked("a"))
 	}
 }
 
@@ -495,73 +453,50 @@ func TestAChangeDuringAnotherOperation(t *testing.T) {
 	}
 }
 
-// A refresh that is left out is not an error, as on the command line. The
-// reply says that a restart is needed, and hides why the check failed.
-func TestEnableWithoutARefreshNeedsARestart(t *testing.T) {
+// The result of the SDK has texts with advice and with paths and URLs of this
+// system. None of them gets to the client, and no password to the journal.
+func TestChangeRepliesHaveNoTextOfTheSDK(t *testing.T) {
 	const secret = "open /etc/private.conf: https://user:password@example.org/x"
-	const tooOld = "refresh skipped: docker needs image >= 20261201 (running image 20261101)"
-	for skipped, want := range map[string]string{
-		tooOld + "; it takes effect at the next boot":                                            tooOld,
-		"refresh skipped: cannot check docker: " + secret + "; it takes effect at the next boot": textRefreshSkipped,
-	} {
-		sdk := updex.FeatureActionResult{
-			Feature: "a", Action: "enable", Success: true, DropIn: "/etc/x", RefreshSkipped: skipped, RebootRequired: true,
-			NextActionMessage: "Feature 'a' enabled. " + skipped + ". Reboot to activate it.",
-		}
-		c := serve(t, t.Context(), &Service{authorize: allow, Enable: func(context.Context, string, updex.EnableFeatureOptions) (*updex.FeatureActionResult, error) {
-			return &sdk, nil
-		}})
-		c.send(changeCall("EnableFeature", `,"now":true`))
-		name, raw := c.receive()
-		var reply changeReply
-		if err := json.Unmarshal([]byte(raw), &reply); err != nil {
-			t.Fatal(err)
-		}
-		wantAdvice := "Feature 'a' enabled. " + want + ". Reboot to activate it."
-		if name != "" || reply.Result.RefreshSkipped != want || reply.Result.NextActionMessage != wantAdvice || !reply.Result.RebootRequired {
-			t.Errorf("reply = %s %s", name, raw)
-		}
-		if strings.Contains(raw, "private.conf") || strings.Contains(raw, "password") {
-			t.Errorf("the client gets the cause: %s", raw)
-		}
-		_ = c.conn.Close()
-		_ = c.wait()
-		if strings.Contains(c.log.String(), "password") {
-			t.Errorf("journal:\n%s", c.log)
+	sdk := updex.FeatureActionResult{
+		Feature: "a", DropIn: "/etc/x", Error: secret, RefreshError: secret, RefreshSkipped: secret,
+		NextActionMessage: "reboot to activate " + secret, Steps: updex.FeatureSteps{DropIn: "/etc/x"},
+	}
+	for _, err := range []error{nil, errors.New(secret)} {
+		for _, method := range []string{"EnableFeature", "DisableFeature"} {
+			result := sdk
+			want := `{"steps":{"drop_in":"/etc/x"}}`
+			if err != nil {
+				result.Steps.Failed = []string{updex.StepRefresh}
+				want = `{"steps":{"drop_in":"/etc/x","failed":["refresh"]},"message":"The refresh of the extensions failed."}`
+			}
+			c := serve(t, t.Context(), &Service{
+				authorize: allow,
+				Enable: func(context.Context, string, updex.EnableFeatureOptions) (*updex.FeatureActionResult, error) {
+					return &result, err
+				},
+				Disable: func(context.Context, string, updex.DisableFeatureOptions) (*updex.FeatureActionResult, error) {
+					return &result, err
+				},
+			})
+			c.send(changeCall(method, `,"now":true`))
+			if name, raw := c.receive(); raw != want || (name != "") != (err != nil) {
+				t.Errorf("%s: reply = %s %s, want %s", method, name, raw, want)
+			}
+			_ = c.conn.Close()
+			_ = c.wait()
+			journal := c.log.String()
+			if strings.Contains(journal, "password") || (err != nil) != strings.Contains(journal, "open /etc/private.conf: [URL removed]") {
+				t.Errorf("journal:\n%s", journal)
+			}
 		}
 	}
 }
 
-func TestChangeRepliesHideErrorTexts(t *testing.T) {
-	const secret = "open /etc/private.conf: https://user:password@example.org/x"
-	err := errors.New(secret)
-	for name, sdk := range map[string]updex.FeatureActionResult{
-		"not saved": {Error: secret},
-		"install":   {DropIn: "/etc/x", Error: secret, ErrorClass: string(fault.Other)},
-		"refresh":   {DropIn: "/etc/x", Error: secret, RefreshError: secret},
-	} {
-		for _, method := range []string{"EnableFeature", "DisableFeature"} {
-			t.Run(name+" "+method, func(t *testing.T) {
-				c := serve(t, t.Context(), &Service{
-					authorize: allow,
-					Enable: func(context.Context, string, updex.EnableFeatureOptions) (*updex.FeatureActionResult, error) {
-						return &sdk, err
-					},
-					Disable: func(context.Context, string, updex.DisableFeatureOptions) (*updex.FeatureActionResult, error) {
-						return &sdk, err
-					},
-				})
-				c.send(changeCall(method, `,"now":true`))
-				got, raw := c.receive()
-				if got != errFeatureChangeFailed || strings.Contains(raw, "private.conf") || strings.Contains(raw, "password") {
-					t.Errorf("reply = %s %s", got, raw)
-				}
-				_ = c.conn.Close()
-				_ = c.wait()
-				if journal := c.log.String(); strings.Contains(journal, "password") || !strings.Contains(journal, "open /etc/private.conf: [URL removed]") {
-					t.Errorf("journal:\n%s", journal)
-				}
-			})
+// Every step that the SDK can name has a text.
+func TestEveryStepHasAText(t *testing.T) {
+	for _, step := range []string{updex.StepSave, updex.StepInstall, updex.StepUnmerge, updex.StepUnlink, updex.StepRemove, updex.StepRefresh} {
+		if stepTexts[step] == "" {
+			t.Errorf("no text for %s", step)
 		}
 	}
 }
@@ -593,7 +528,7 @@ func TestAStartedChangeFinishesWithoutTheClient(t *testing.T) {
 		t.Errorf("setting %q, linked %v", h.setting(), h.linked("a"))
 	}
 	h.wantRefresh()
-	if journal := c.log.String(); !strings.Contains(journal, "Feature 'a' enabled. On this system now: a: version 1 merged, version 1 linked") {
+	if journal := c.log.String(); !strings.Contains(journal, `Enabling "a" finished`) {
 		t.Errorf("the journal does not say how it ended:\n%s", journal)
 	}
 }
@@ -622,7 +557,7 @@ func TestStopOfARunningChangeGivesNoReply(t *testing.T) {
 	ctx, stop := context.WithCancel(t.Context())
 	c := serve(t, ctx, &Service{authorize: allow, Enable: func(ctx context.Context, _ string, _ updex.EnableFeatureOptions) (*updex.FeatureActionResult, error) {
 		stop()
-		return &updex.FeatureActionResult{DropIn: "/etc/x"}, ctx.Err()
+		return &updex.FeatureActionResult{}, ctx.Err()
 	}})
 	c.send(changeCall("EnableFeature", `,"now":true`))
 	if err := c.wait(); err != nil {

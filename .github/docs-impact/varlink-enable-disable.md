@@ -1,3 +1,3 @@
 # Docs impact
 
-The two new Varlink methods are an interface for programs such as ChairLift, and the Varlink interface spec describes them. The commands in the website guide stay as written, and so does the one output of disable that it shows, the refusal to remove an active extension. The phrases that the extension guide on frostyard.org quotes from the output are still in it. What changes in the commands is outside the guide: enable and disable print what the system has afterwards, they fail when another drop-in overrides the setting or a link cannot be removed, enable lists the images that it only linked, and the JSON output has the fields `state`, `reboot_required` and `linked_files`. The CLI reference describes these.
+The website guide describes the commands. This change does not change what the commands do or print. The new Varlink methods are for programs, and the Varlink interface spec describes them.

@@ -34,18 +34,12 @@ func TestDescriptionMatchesTheResults(t *testing.T) {
 		reflect.TypeFor[updex.UpdateResult]():         "ComponentUpdate",
 		reflect.TypeFor[updex.InactiveTransfer]():     "InactiveTransfer",
 		reflect.TypeFor[updex.PendingActivation]():    "PendingActivation",
-		reflect.TypeFor[updex.FeatureActionResult]():  "FeatureChange",
-		reflect.TypeFor[updex.KeptTransfer]():         "KeptTransfer",
-		reflect.TypeFor[updex.FeatureState]():         "FeatureState",
-		reflect.TypeFor[updex.ExtensionState]():       "ExtensionState",
+		reflect.TypeFor[updex.FeatureSteps]():         "FeatureSteps",
 	}
 	want := map[string]map[string]string{}
 	for goType, name := range names {
 		want[name] = map[string]string{}
 		for field := range goType.Fields() {
-			if !field.IsExported() {
-				continue
-			}
 			jsonName, options, _ := strings.Cut(field.Tag.Get("json"), ",")
 			if jsonName == "-" {
 				continue
@@ -65,8 +59,6 @@ func TestDescriptionMatchesTheResults(t *testing.T) {
 func varlinkType(t *testing.T, names map[reflect.Type]string, goType reflect.Type) string {
 	t.Helper()
 	switch goType.Kind() {
-	case reflect.Pointer:
-		return varlinkType(t, names, goType.Elem())
 	case reflect.String:
 		return "string"
 	case reflect.Bool:
@@ -96,7 +88,7 @@ func TestDescriptionHasEveryMethodAndError(t *testing.T) {
 	if want := []string{"UpdateFeatures", "EnableFeature", "DisableFeature"}; !reflect.DeepEqual(methods, want) {
 		t.Errorf("methods = %v, want %v", methods, want)
 	}
-	if want := []string{errActivationIncomplete, errUpdateFailed, errExtensionsActive, errFeatureActivationIncomplete, errFeatureChangeFailed, errOperationInProgress}; !reflect.DeepEqual(errs, want) {
+	if want := []string{errActivationIncomplete, errUpdateFailed, errExtensionsActive, errFeatureChangeFailed, errOperationInProgress}; !reflect.DeepEqual(errs, want) {
 		t.Errorf("errors = %v, want %v", errs, want)
 	}
 }

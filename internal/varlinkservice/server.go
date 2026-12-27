@@ -32,9 +32,8 @@ const (
 	errUpdateFailed         = interfaceName + ".UpdateFailed"
 	errOperationInProgress  = interfaceName + ".OperationInProgress"
 
-	errExtensionsActive            = interfaceName + ".ExtensionsActive"
-	errFeatureActivationIncomplete = interfaceName + ".FeatureActivationIncomplete"
-	errFeatureChangeFailed         = interfaceName + ".FeatureChangeFailed"
+	errExtensionsActive    = interfaceName + ".ExtensionsActive"
+	errFeatureChangeFailed = interfaceName + ".FeatureChangeFailed"
 
 	errInterfaceNotFound = serviceInterfaceName + ".InterfaceNotFound"
 	errMethodNotFound    = serviceInterfaceName + ".MethodNotFound"
@@ -107,10 +106,10 @@ type updateReply struct {
 }
 
 // changeReply is the reply of EnableFeature and DisableFeature and the
-// parameters of their errors that carry a result.
+// parameters of their error that says which steps failed.
 type changeReply struct {
-	Result  updex.FeatureActionResult `json:"result"`
-	Message string                    `json:"message,omitempty"`
+	Steps   updex.FeatureSteps `json:"steps"`
+	Message string             `json:"message,omitempty"`
 }
 
 // Serve answers calls until the client closes the connection or ctx ends. At
@@ -311,10 +310,7 @@ func (s *Service) updateFeatures(ctx context.Context, conn *net.UnixConn, gone <
 func (s *Service) enableFeature(ctx context.Context, conn *net.UnixConn, gone <-chan struct{}, parameters json.RawMessage) *reply {
 	var feature string
 	var opts updex.EnableFeatureOptions
-	op := operation{action: actionChange, run: func(ctx context.Context) *reply {
-		result, err := s.Enable(ctx, feature, opts)
-		return s.changed(ctx, result, err)
-	}}
+	op := operation{action: actionChange}
 	if invalid := readParameters(parameters, map[string]any{
 		"feature": &feature, "now": &opts.Now, interactiveParameter: &op.interactive,
 	}); invalid != nil {
@@ -324,16 +320,17 @@ func (s *Service) enableFeature(ctx context.Context, conn *net.UnixConn, gone <-
 		return invalidParameter("feature")
 	}
 	op.name = fmt.Sprintf("Enabling %q", feature)
+	op.run = func(ctx context.Context) *reply {
+		result, err := s.Enable(ctx, feature, opts)
+		return s.changed(op.name, result, err)
+	}
 	return s.perform(ctx, conn, gone, op)
 }
 
 func (s *Service) disableFeature(ctx context.Context, conn *net.UnixConn, gone <-chan struct{}, parameters json.RawMessage) *reply {
 	var feature string
 	var opts updex.DisableFeatureOptions
-	op := operation{action: actionChange, run: func(ctx context.Context) *reply {
-		result, err := s.Disable(ctx, feature, opts)
-		return s.changed(ctx, result, err)
-	}}
+	op := operation{action: actionChange}
 	if invalid := readParameters(parameters, map[string]any{
 		"feature": &feature, "now": &opts.Now, "force": &opts.Force, interactiveParameter: &op.interactive,
 	}); invalid != nil {
@@ -343,6 +340,10 @@ func (s *Service) disableFeature(ctx context.Context, conn *net.UnixConn, gone <
 		return invalidParameter("feature")
 	}
 	op.name = fmt.Sprintf("Disabling %q", feature)
+	op.run = func(ctx context.Context) *reply {
+		result, err := s.Disable(ctx, feature, opts)
+		return s.changed(op.name, result, err)
+	}
 	return s.perform(ctx, conn, gone, op)
 }
 
@@ -378,24 +379,26 @@ func (s *Service) runUpdate(ctx context.Context) *reply {
 	return &reply{Error: name, Parameters: updateReply{Features: features, Message: message}}
 }
 
-// changed makes the reply about a feature that was to be enabled or disabled.
-func (s *Service) changed(ctx context.Context, result *updex.FeatureActionResult, err error) *reply {
-	if err == nil {
-		s.Log.Printf("%s", redact(result.NextActionMessage))
-		return &reply{Parameters: changeReply{Result: publicChange(*result)}}
+// changed makes the reply about op, which was to enable or disable a feature. A
+// failed step is an error, also when the SDK only warns about it. The reply has
+// the steps and nothing of the other fields of result, which advise a person at
+// a command line.
+func (s *Service) changed(op string, result *updex.FeatureActionResult, err error) *reply {
+	steps := result.Steps
+	if err == nil && len(steps.Failed) == 0 {
+		s.Log.Printf("%s finished", op)
+		return &reply{Parameters: changeReply{Steps: steps}}
 	}
-	cause := redact(err.Error())
-	name, message := changeFailure(*result, err, ctx.Err())
-	if result.DropIn == "" {
-		s.Log.Printf("Nothing was changed: %s", cause)
+	if err != nil {
+		s.Log.Printf("%s failed: %s", op, redact(err.Error()))
 	} else {
-		s.Log.Printf("The setting of %q was saved, but not everything was done: %s", result.Feature, cause)
-		s.Log.Printf("%s", redact(result.NextActionMessage))
+		s.Log.Printf("%s failed: %s", op, strings.Join(steps.Failed, ", "))
 	}
+	name, message := changeFailure(steps, err)
 	if message == "" {
 		return &reply{Error: name, Parameters: struct{}{}}
 	}
-	return &reply{Error: name, Parameters: changeReply{Result: publicChange(*result), Message: message}}
+	return &reply{Error: name, Parameters: changeReply{Steps: steps, Message: message}}
 }
 
 // permit returns nil when the peer may start op: it is root, or polkit allows

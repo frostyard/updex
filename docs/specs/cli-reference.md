@@ -203,28 +203,6 @@ and exits non-zero (`refresh_error` in JSON). After `enable --now` (and
 `disable --now`, the remaining extensions may stay unmerged: run
 `systemd-sysext refresh` manually or reboot (their accounts already exist).
 
-After `features enable` and `features disable`, also when they fail, updex reads
-the system again and prints what is there: the setting in effect, and for each
-extension the merged version, the linked version and the images on disk. In JSON
-that is `state`. What it cannot read it calls "could not confirm" (`unconfirmed`
-in JSON). `not_linked` lists every image that is on disk but waits to be linked.
-
-`features enable --now` lists the images that it downloaded, and separately
-those that were already on disk and that it only linked (`linked_files` in JSON).
-
-`features enable` and `features disable` exit non-zero when the saved setting has
-no effect, because another drop-in of the feature overrides `00-updex.conf`:
-`feature 'docker' is still disabled: another drop-in of the feature overrides
-/etc/sysupdate.d/docker.feature.d/00-updex.conf`. Nothing is installed or removed
-then. `features disable --now` also exits non-zero when it cannot remove the
-systemd-sysext link of an extension, or what is in its place: that extension can
-be merged again, also after a reboot. The output names what is left.
-
-`features enable --json` and `features disable --json` have
-`"reboot_required": true` when a reboot is needed before everything takes effect,
-also when the command failed. `catalog add` and `catalog remove`
-have it inside `enable` and `disable`.
-
 ### Accounts and paths
 
 With `--now` (and `update` without `--no-refresh`),
@@ -677,12 +655,11 @@ disables `updex-suite-switch.service`.
   not survive an image update: an image preset can enable it again. To stop one
   sysext, run `updex features disable <name>`.
 
-### Updates and changes for programs without root
+### Updates for programs without root
 
 The package also ships `updex-varlink.socket`. Through it, a program or
-`varlinkctl` can ask for the same update as `sudo updex features update`, and for
-the same changes as `updex features enable` and `disable`. polkit decides
-whether the caller may, separately for updates and for changes. The socket is on by default and
+`varlinkctl` can ask for the same update as `sudo updex features update`, and
+polkit decides whether the caller may. The socket is on by default and
 needs systemd 262 or later. See the [Varlink interface](varlink-interface.md).
 
 ### Global flags

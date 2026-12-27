@@ -68,7 +68,6 @@ type catalogCLIFixture struct {
 	catalogRoot string
 	targetDir   string
 	sysextDir   string
-	hierarchy   string
 	siteURL     string
 	// unsigned makes the site publish no SHA256SUMS.gpg, like the Fedora
 	// and community catalogs.
@@ -87,7 +86,6 @@ func newCatalogCLIFixture(t *testing.T) *catalogCLIFixture {
 		catalogRoot: t.TempDir(),
 		targetDir:   t.TempDir(),
 		sysextDir:   t.TempDir(),
-		hierarchy:   t.TempDir(),
 	}
 
 	oldRoots, oldConfigRoots, oldCacheDir := config.SearchRoots, catalog.ConfigRoots, catalog.CacheDir
@@ -108,7 +106,6 @@ func newCatalogCLIFixture(t *testing.T) *catalogCLIFixture {
 		CatalogConfigRoots: []string{fx.catalogRoot},
 		CatalogTargetPath:  fx.targetDir,
 		SysextLinkDir:      fx.sysextDir,
-		SysextHierarchies:  []string{fx.hierarchy},
 	})
 
 	rawName := fmt.Sprintf("%s-%s.raw", catalogTestSysext, catalogTestVersion)
@@ -606,10 +603,8 @@ func TestRunCatalogRemove(t *testing.T) {
 		// installed lists the repos whose zoxide is added before the
 		// handler runs (through the SDK, mirroring `catalog add`).
 		installed []string
-		// merged says that systemd-sysext has merged the zoxide image.
-		merged bool
-		arg    string
-		flags  catalogCLIFlags
+		arg       string
+		flags     catalogCLIFlags
 		// onUnmerge, when set, runs during the SDK's unmerge step — after
 		// DisableFeature has rewritten the drop-in but before CatalogRemove's
 		// own removal loop starts — the only seam available to break a later
@@ -781,7 +776,6 @@ func TestRunCatalogRemove(t *testing.T) {
 			name:      "--force warns about reboot and is forwarded to the disable step",
 			repos:     []string{"fedora"},
 			installed: []string{"fedora"},
-			merged:    true,
 			arg:       "zoxide",
 			flags:     catalogCLIFlags{force: true},
 			wantOut:   []string{"Removed fedora/zoxide.\n", "Warning: Reboot required for changes to take effect.\n"},
@@ -790,19 +784,9 @@ func TestRunCatalogRemove(t *testing.T) {
 			},
 		},
 		{
-			name:      "--force without a merged extension needs no reboot",
-			repos:     []string{"fedora"},
-			installed: []string{"fedora"},
-			arg:       "zoxide",
-			flags:     catalogCLIFlags{force: true},
-			wantOut:   []string{"Removed fedora/zoxide.\n"},
-			wantNoOut: []string{"Reboot"},
-		},
-		{
 			name:      "json reports removed files and the disable step",
 			repos:     []string{"fedora", "community"},
 			installed: []string{"fedora", "community"},
-			merged:    true,
 			arg:       "community/zoxide",
 			flags:     catalogCLIFlags{jsonOutput: true, force: true},
 			check: func(t *testing.T, fx *catalogCLIFixture, out string, _ *sysext.MockRunner) {
@@ -869,16 +853,6 @@ func TestRunCatalogRemove(t *testing.T) {
 			}
 			for _, repo := range tt.installed {
 				fx.install(t, repo)
-			}
-			if tt.merged {
-				dir := filepath.Join(fx.hierarchy, sysext.MergedStateDirName)
-				if err := os.MkdirAll(dir, 0o755); err != nil {
-					t.Fatal(err)
-				}
-				origin := `{"extensions":{"zoxide":{"path":"` + filepath.Join(fx.targetDir, "zoxide-1.0.0.raw") + `"}}}`
-				if err := os.WriteFile(filepath.Join(dir, "origin"), []byte(origin), 0o644); err != nil {
-					t.Fatal(err)
-				}
 			}
 			runner := &sysext.MockRunner{}
 			flags := tt.flags

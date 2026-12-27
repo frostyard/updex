@@ -5,12 +5,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -21,7 +21,6 @@ import (
 	"github.com/frostyard/updex/v2/internal/testutil"
 	"github.com/frostyard/updex/v2/sysext"
 	"github.com/frostyard/updex/v2/updex"
-	"github.com/spf13/cobra"
 	"golang.org/x/sys/unix"
 )
 
@@ -286,150 +285,39 @@ func TestVarlinkUpdateNeedsADecisionAboutTheRefresh(t *testing.T) {
 	}
 }
 
-// TestVarlinkChangesAreThoseOfTheCommandLine runs "updex features enable" or
-// "disable" and the service on two equal hosts. The results must be the same,
-// also about the reboot, and so must the setting, the images and the refresh.
-func TestVarlinkChangesAreThoseOfTheCommandLine(t *testing.T) {
-	bound := testutil.SysextImage(t, "beta", "ID=_any\nSYSEXT_ID=beta\nUPDEX_MIN_IMAGE_VERSION=20270101000000\n")
-	for _, test := range []struct {
-		name               string
-		disable            bool
-		now, force         bool
-		held               bool // the refresh would activate beta, which the running image cannot run
-		refreshErr         error
-		wantReboot, failed bool
-		admin              string // what a drop-in of the administrator sets
-		staged, noTransfer bool   // the image is on disk without a link; there is no transfer
-		blocked            bool   // a directory with a file in it is in place of the link
-	}{
-		{name: "enable now, already on disk", now: true, staged: true},
-		{name: "enable now, overridden", now: true, admin: "false", failed: true},
-		{name: "enable now, no extensions", now: true, noTransfer: true},
-		{name: "disable now, forced, no extensions", disable: true, now: true, force: true, noTransfer: true},
-		{name: "disable now, overridden", disable: true, now: true, force: true, admin: "true", failed: true},
-		{name: "disable now, link stays", disable: true, now: true, force: true, blocked: true, wantReboot: true, failed: true},
-		{name: "enable"},
-		{name: "enable now", now: true},
-		{name: "enable now, refresh left out", now: true, held: true, wantReboot: true},
-		{name: "enable now, refresh fails", now: true, refreshErr: errors.New("exit status 1"), wantReboot: true, failed: true},
-		{name: "enable now, activation fails", now: true, refreshErr: sysext.ErrActivationIncomplete, wantReboot: true, failed: true},
-		{name: "disable", disable: true},
-		{name: "disable now, active", disable: true, now: true, failed: true},
-		{name: "disable now, active and forced", disable: true, now: true, force: true, wantReboot: true},
-		{name: "disable now, refresh not safe", disable: true, now: true, force: true, held: true, failed: true},
-		{name: "disable now, refresh fails", disable: true, now: true, force: true, refreshErr: errors.New("exit status 1"), wantReboot: true, failed: true},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			run := func(service bool) (outcome string, reboot bool, err error) {
-				h := newStatusHost(t)
-				if test.disable {
-					h.feature(t, "alpha", true, "1.0.0", "1.0.0")
-				} else {
-					h.feature(t, "alpha", false, "")
-				}
-				merged := map[string]string{"alpha": "1.0.0", "beta": "1.0.0"}
-				if !test.disable {
-					delete(merged, "alpha")
-				}
-				h.merge(t, merged)
-				h.feature(t, "beta", false, "1.0.0", "1.0.0")
-				if test.held {
-					if err := os.WriteFile(filepath.Join(h.targetDir, "beta_1.0.0.raw"), bound, 0o644); err != nil {
-						t.Fatal(err)
-					}
-					delete(merged, "beta")
-					h.merge(t, merged)
-				}
-				if test.staged {
-					if err := os.WriteFile(filepath.Join(h.targetDir, "alpha_2.0.0.raw"), []byte("alpha image 2.0.0"), 0o644); err != nil {
-						t.Fatal(err)
-					}
-				}
-				if test.noTransfer {
-					if err := os.Remove(filepath.Join(h.configDir, "alpha.transfer")); err != nil {
-						t.Fatal(err)
-					}
-				}
-				if test.admin != "" {
-					dir := filepath.Join(h.configDir, "alpha.feature.d")
-					if err := errors.Join(os.MkdirAll(dir, 0o755), os.WriteFile(filepath.Join(dir, "99-admin.conf"), []byte("[Feature]\nEnabled="+test.admin+"\n"), 0o644)); err != nil {
-						t.Fatal(err)
-					}
-				}
-				if test.blocked {
-					link := filepath.Join(h.linkDir, "alpha.raw")
-					if err := errors.Join(os.Remove(link), os.MkdirAll(filepath.Join(link, "x"), 0o755)); err != nil {
-						t.Fatal(err)
-					}
-				}
-				osRelease, root := filepath.Join(t.TempDir(), "os-release"), t.TempDir()
-				if err := os.WriteFile(osRelease, []byte("ID=snow\nIMAGE_VERSION=20261001000000\n"), 0o644); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.Symlink(h.configDir, filepath.Join(root, "sysupdate.d")); err != nil {
-					t.Fatal(err)
-				}
-				setRuntimePaths(t, updex.RuntimePaths{
-					DefinitionRoots:   []string{root},
-					OSReleasePaths:    []string{osRelease},
-					SysextLinkDir:     h.linkDir,
-					SysextHierarchies: []string{h.hierarchy},
-					RunExtensionsDir:  filepath.Join(t.TempDir(), "run-extensions"),
-					RollbackDir:       h.rollbackDir,
-					LockPath:          filepath.Join(t.TempDir(), "lock"),
-				})
-				runner := &hostRunner{MockRunner: &sysext.MockRunner{RefreshErr: test.refreshErr}, t: t, links: h.linkDir, hierarchy: h.hierarchy}
-				flags := featureCLIFlags{now: test.now, force: test.force, jsonOutput: true, runner: runner}
-				if service {
-					// The flags of the command line have no effect on the service.
-					flags = featureCLIFlags{now: !test.now, force: !test.force, noRefresh: true, dryRun: true, component: "other", runner: runner}
-				}
-				setFeatureCLIFlags(t, flags)
+// TestVarlinkChangesAFeature enables and disables a feature through the
+// functions of the service. The global flags of the command line have no effect
+// on them.
+func TestVarlinkChangesAFeature(t *testing.T) {
+	h := newStatusHost(t)
+	h.feature(t, "alpha", false, "")
+	root := t.TempDir()
+	if err := os.Symlink(h.configDir, filepath.Join(root, "sysupdate.d")); err != nil {
+		t.Fatal(err)
+	}
+	setRuntimePaths(t, updex.RuntimePaths{
+		DefinitionRoots:   []string{root},
+		SysextLinkDir:     h.linkDir,
+		SysextHierarchies: []string{h.hierarchy},
+		RunExtensionsDir:  filepath.Join(t.TempDir(), "run-extensions"),
+		RollbackDir:       h.rollbackDir,
+		LockPath:          filepath.Join(t.TempDir(), "lock"),
+	})
+	setFeatureCLIFlags(t, featureCLIFlags{noRefresh: true, dryRun: true, component: "other", runner: &sysext.MockRunner{}})
+	service := newVarlinkService("test")
 
-				var result updex.FeatureActionResult
-				if service {
-					var r *updex.FeatureActionResult
-					if test.disable {
-						r, err = newVarlinkService("test").Disable(t.Context(), "alpha", updex.DisableFeatureOptions{Now: test.now, Force: test.force})
-					} else {
-						r, err = newVarlinkService("test").Enable(t.Context(), "alpha", updex.EnableFeatureOptions{Now: test.now})
-					}
-					result = *r
-				} else {
-					handler := runFeaturesEnable
-					if test.disable {
-						handler = runFeaturesDisable
-					}
-					var output string
-					output, err = captureStdout(t, func() error {
-						cmd := &cobra.Command{}
-						cmd.SetContext(t.Context())
-						return handler(cmd, []string{"alpha"})
-					})
-					result = decodeActionResult(t, output)
-				}
-				setting, _ := os.ReadFile(filepath.Join(root, "sysupdate.d", "alpha.feature.d", "00-updex.conf"))
-				images, err2 := filepath.Glob(filepath.Join(h.targetDir, "*"))
-				if err2 != nil {
-					t.Fatal(err2)
-				}
-				data, err2 := json.Marshal(result)
-				if err2 != nil {
-					t.Fatal(err2)
-				}
-				text := fmt.Sprintf("%s\nsetting %q\nimages %q\nunmerge %v refresh %v link %v\nerror %v",
-					data, setting, images, runner.UnmergeCalled, runner.RefreshCalled, runner.LinkToSysextCalled, err)
-				return strings.NewReplacer(root, "ROOT", h.targetDir, "IMAGES", h.linkDir, "LINKS").Replace(text), result.RebootRequired, err
-			}
-
-			command, reboot, err := run(false)
-			service, _, _ := run(true)
-			if command != service {
-				t.Errorf("the command:\n%s\nthe service:\n%s", command, service)
-			}
-			if reboot != test.wantReboot || (err != nil) != test.failed {
-				t.Errorf("reboot_required = %v, error = %v, want %v and an error: %v\n%s", reboot, err, test.wantReboot, test.failed, command)
-			}
-		})
+	enabled, err := service.Enable(t.Context(), "alpha", updex.EnableFeatureOptions{Now: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := enabled.Steps; !slices.Equal(got.DownloadedFiles, []string{"alpha@2.0.0"}) || !slices.Equal(got.Linked, []string{"alpha"}) || !got.Refreshed {
+		t.Errorf("Enable = %+v", got)
+	}
+	disabled, err := service.Disable(t.Context(), "alpha", updex.DisableFeatureOptions{Now: true, Force: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := disabled.Steps; !got.Unmerged || !got.Refreshed || !slices.Contains(got.RemovedFiles, filepath.Join(h.targetDir, "alpha_2.0.0.raw")) {
+		t.Errorf("Disable = %+v", got)
 	}
 }

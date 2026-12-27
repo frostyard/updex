@@ -3,7 +3,7 @@
 # before it does anything. Updating and changing features are two polkit actions.
 interface org.frostyard.Updex
 
-# A transfer that was not updated or installed because it is not active.
+# A transfer that was not updated because it is not active.
 type InactiveTransfer (
   component: string,
   # Required features that are not enabled.
@@ -12,8 +12,7 @@ type InactiveTransfer (
   needs_one_of: ?[]string
 )
 
-# An extension outside this operation that had a pending change before the
-# refresh. A refresh that succeeds applies it too.
+# An extension outside this update whose pending change the refresh applies too.
 type PendingActivation (
   component: string,
   # Empty when the extension is not merged now.
@@ -59,83 +58,30 @@ type FeatureUpdate (
   refresh_skipped: ?string
 )
 
-# A transfer that was not removed, because another enabled feature uses it.
-type KeptTransfer (
-  component: string,
-  active_through: []string
-)
-
-# What the system has of one extension.
-type ExtensionState (
-  component: string,
-  # The version that is merged now. Empty when it is not merged, "unknown" when
-  # it is merged without a recorded version.
-  running_version: string,
-  # What is at the place of its link: "none", "image" (a link to an image of the
-  # extension), "broken" (a link to a missing file) or "other" (anything else,
-  # such as a directory, which systemd-sysext may load).
-  link: string,
-  # The version that the link names, for "image".
-  linked_version: string,
-  # The file names of its images on the disk.
-  images: []string,
-  # The names of the fields above that could not be read: running_version, link
-  # (also linked_version) or images. Their values say nothing.
-  unconfirmed: ?[]string
-)
-
-# What the system has of a feature.
-type FeatureState (
-  # The setting that is in effect: "enabled", "disabled", or "unknown" when it
-  # could not be confirmed.
-  setting: string,
-  # Every extension of the feature, also those in inactive and kept.
-  extensions: []ExtensionState
-)
-
-# What enabling or disabling a feature did.
-type FeatureChange (
-  feature: string,
-  # "enable" or "disable".
-  action: string,
-  # The operation ended without an error. An extension can still wait: see
-  # not_linked, inactive, refresh_skipped and reboot_required.
-  success: bool,
-  # The file in which the new setting is saved. Without it, nothing was changed.
+# The steps of EnableFeature or DisableFeature that ended without an error, and
+# those that failed. A field that is absent means that the step was not done, or
+# that it failed. This says nothing else about the system: not which extensions
+# are merged, and not whether another drop-in overrides the saved setting.
+type FeatureSteps (
+  # The file in which the setting was saved.
   drop_in: ?string,
-  # A fixed text for the cause of a failed installation. The system log has the
-  # details.
-  error: ?string,
-  # What the system has now, read from it after the operation, also after an
-  # error. Set when drop_in is.
-  state: ?FeatureState,
-  # The same in words, and what the updex command advises. A text for people.
-  next_action_message: ?string,
-  # The files that were removed.
-  removed_files: ?[]string,
-  # The images that were downloaded, as component@version.
+  # The images that were downloaded, as component@version. That alone does not
+  # mean that they are linked.
   downloaded_files: ?[]string,
-  # The images that were already on the disk and are linked now, as
-  # component@version.
-  linked_files: ?[]string,
-  # Never set here: this interface has no dry run.
-  dry_run: ?bool,
-  # All extensions of the system were unmerged for the removal. A refresh that
-  # succeeds merges the remaining ones again.
+  # The components whose link was set. A link that was right already is not in it.
+  # Absent when install failed; the reply then says nothing about links.
+  linked: ?[]string,
+  # Every extension of the system was unmerged for the removal.
   unmerged: ?bool,
-  # Every image that was to be linked, is on the disk and is not linked, and why.
-  # One waits for a newer base image, or for another extension of the feature.
-  # That alone is not an error.
-  not_linked: ?[]string,
-  inactive: ?[]InactiveTransfer,
-  kept: ?[]KeptTransfer,
-  # Set when only the refresh failed. A fixed text.
-  refresh_error: ?string,
-  pending_activations: ?[]PendingActivation,
-  # Why the refresh was left out. Not an error.
-  refresh_skipped: ?string,
-  # The system must restart before everything takes effect.
-  reboot_required: ?bool
+  # The links and the images that DisableFeature removed. The cleanup of old
+  # images after an installation is not in it.
+  removed_files: ?[]string,
+  # The refresh at the end ran and returned no error.
+  refreshed: ?bool,
+  # The steps that failed: save (the setting), install (download and link the
+  # extensions), unmerge, unlink (remove a link), remove (remove an image) or
+  # refresh.
+  failed: ?[]string
 )
 
 # Downloads and installs the newest version of every enabled feature and
@@ -154,39 +100,41 @@ method UpdateFeatures(
   allowInteractiveAuthentication: ?bool
 ) -> (features: []FeatureUpdate)
 
-# Enables a feature, as "updex features enable" does. The rules of
-# UpdateFeatures apply here too: one reply at the end, no download after 5
-# minutes, and a connection that ends without a reply means that the result is
-# unknown. The current setting then tells only whether the feature is enabled,
-# not whether its extensions are installed.
+# Enables a feature: saves the setting and, with now, downloads its extensions,
+# links them and refreshes the merged ones. The rules of UpdateFeatures apply here
+# too: one reply at the end, no download after 5 minutes, and a connection that
+# ends without a reply means that the result is unknown. A reply without an error
+# means that no step failed. A step can be left out without an error, for example
+# when an extension needs a newer base image. The system log says why.
 #
 # Also returns org.varlink.service.PermissionDenied and
 # io.systemd.InteractiveAuthenticationRequired.
 method EnableFeature(
   feature: string,
-  # Also downloads the extensions and refreshes the merged ones, in the same
-  # call and with the same permission. Defaults to false: the next update
-  # downloads them.
+  # Also downloads, links and refreshes, in the same call and with the same
+  # permission. Defaults to false: only the setting is saved.
   now: ?bool,
   # Lets polkit ask the user to authenticate. Defaults to false.
   allowInteractiveAuthentication: ?bool
-) -> (result: FeatureChange)
+) -> (steps: FeatureSteps)
 
-# Disables a feature, as "updex features disable" does. The rules of
-# EnableFeature apply here too.
+# Disables a feature: saves the setting and, with now, unmerges every extension of
+# the system, removes the links and images of this feature's extensions, and
+# refreshes. An extension that another enabled feature uses is not removed. The
+# rules of EnableFeature apply here too.
 method DisableFeature(
   feature: string,
-  # Also removes the extensions, in the same call and with the same permission.
-  # Defaults to false: they are left as they are.
+  # Also unmerges, removes and refreshes, in the same call and with the same
+  # permission. Defaults to false: only the setting is saved.
   now: ?bool,
-  # Lets now remove extensions that are active. The system must then restart.
-  # Defaults to false: the reply is the error ExtensionsActive.
+  # Lets now remove extensions that are active. Defaults to false: the reply is
+  # then the error ExtensionsActive.
   force: ?bool,
   # Lets polkit ask the user to authenticate. Defaults to false.
   allowInteractiveAuthentication: ?bool
-) -> (result: FeatureChange)
+) -> (steps: FeatureSteps)
 
-# The refresh merged the extensions that are linked, but their activation did not finish. No
+# The activation of the extensions did not finish after the update. No
 # component in features has an error. A restart may help.
 error ActivationIncomplete (
   features: []FeatureUpdate,
@@ -205,21 +153,12 @@ error UpdateFailed (
 # active or may be. Nothing was changed.
 error ExtensionsActive ()
 
-# The setting is saved and a refresh merged the extensions that are linked, but
-# their activation did not finish. result.state says which extensions of the
-# feature are linked and merged. A restart may help.
-error FeatureActivationIncomplete (
-  result: FeatureChange,
-  message: string
-)
-
-# The feature was not enabled or disabled, or not everything that was asked for
-# is done. result says what was done: without drop_in, nothing was changed. The
-# setting can be saved in drop_in and have no effect, because another setting of
-# the system overrides it.
-# message is a fixed text for people, and the system log has the details.
+# The feature was not enabled or disabled, or a step failed. steps says what was
+# done and what failed. When it is empty, the call was refused before the first
+# step and nothing was changed. message is a fixed text for people that says the
+# same, and the system log has the details.
 error FeatureChangeFailed (
-  result: FeatureChange,
+  steps: FeatureSteps,
   message: string
 )
 

@@ -44,65 +44,38 @@ type limitHost struct {
 	definitions, images, links string
 	merged                     string // the hierarchy with the merged state
 	lock, osRelease            string
-	bin                        string // stand-ins for the system's commands
 	commands                   string // one line for each refresh command that ended
 	runner                     *slowRunner
 }
 
 // newLimitHost puts stand-ins for the systemd commands first in PATH. They run
-// the given shell code, do the merge or the unmerge, and note their end.
+// the given shell code, and note their end.
 func newLimitHost(t *testing.T, refresh, sysusers string) *limitHost {
 	t.Helper()
 	root := t.TempDir()
 	h := &limitHost{
 		t: t, definitions: filepath.Join(root, "sysupdate.d"), images: t.TempDir(), links: t.TempDir(),
-		merged: t.TempDir(), lock: filepath.Join(root, "lock"), osRelease: filepath.Join(root, "os-release"), bin: t.TempDir(),
+		merged: t.TempDir(), lock: filepath.Join(root, "lock"), osRelease: filepath.Join(root, "os-release"),
 		commands: filepath.Join(root, "commands"), runner: &slowRunner{},
 	}
 	if err := os.Mkdir(h.definitions, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	h.write(h.osRelease, "ID=snow\nIMAGE_VERSION=20261001000000\n")
+	bin := t.TempDir()
 	for name, code := range map[string]string{
-		"systemd-sysext":   `[ "$1" = --version ] && { echo "systemd 262 (262)"; exit; }` + "\n" + refresh + "\n" + h.mergeCode(),
+		"systemd-sysext":   `[ "$1" = --version ] && { echo "systemd 262 (262)"; exit; }` + "\n" + refresh,
 		"systemd-sysusers": sysusers,
 		"systemd-tmpfiles": "",
 		"bootc":            `echo '{"status":{"staged":null,"booted":{"image":{"version":"20261001000000"}}}}'`,
 	} {
-		h.script(name, code)
+		script := "#!/bin/sh\n" + code + "\necho \"" + name + " $1\" >> '" + h.commands + "'\n"
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
-	t.Setenv("PATH", h.bin+":"+os.Getenv("PATH"))
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	return h
-}
-
-// script puts a stand-in for a command in PATH. It notes its end.
-func (h *limitHost) script(name, code string) {
-	h.t.Helper()
-	script := "#!/bin/sh\n" + code + "\necho \"" + name + " $1\" >> '" + h.commands + "'\n"
-	if err := os.WriteFile(filepath.Join(h.bin, name), []byte(script), 0o755); err != nil {
-		h.t.Fatal(err)
-	}
-}
-
-// mergeCode is the shell code of a refresh or an unmerge that succeeds.
-func (h *limitHost) mergeCode() string {
-	return strings.NewReplacer("STATE", filepath.Join(h.merged, sysext.MergedStateDirName), "LINKS", h.links).Replace(`
-case "$1" in
-unmerge) rm -rf STATE ;;
-refresh)
-	mkdir -p STATE
-	sep=
-	{
-		printf '{"extensions":{'
-		for link in LINKS/*.raw; do
-			[ -e "$link" ] || continue
-			printf '%s"%s":{"path":"%s"}' "$sep" "$(basename "$link" .raw)" "$(readlink -f "$link")"
-			sep=,
-		done
-		printf '}}'
-	} > STATE/origin
-	;;
-esac`)
 }
 
 // feature adds an enabled feature with one component. Its source calls send for

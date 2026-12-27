@@ -114,7 +114,7 @@ func TestRunFeaturesEnable_NowTextReportsInactiveTransfer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("runFeaturesEnable: %v\n%s", err, output)
 	}
-	assertContains(t, output, "Feature 'maild' is saved as enabled in ", "maild/alpha: inactive: waits for feature(s) lodge")
+	assertContains(t, output, "Feature 'maild' enabled.", "maild/alpha: inactive: waits for feature(s) lodge")
 	if _, err := os.Lstat(filepath.Join(h.linkDir, "alpha.raw")); !os.IsNotExist(err) {
 		t.Errorf("an inactive transfer must not be linked (err = %v)", err)
 	}

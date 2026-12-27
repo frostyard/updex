@@ -359,15 +359,8 @@ func (c *Client) CatalogAdd(ctx context.Context, name string, opts CatalogAddOpt
 	result.Enable = enableResult
 	if err != nil {
 		rollbackErr := rollback()
-		if enableResult != nil {
-			// The rollback changed what the enable has read from the host, and
-			// a reboot does not finish an add that was rolled back.
-			enableResult.State = nil
-			enableResult.RebootRequired = false
-			enableResult.NextActionMessage = ""
-			if enableResult.RefreshError != "" {
-				enableResult.NextActionMessage = catalogRefreshFailureAdvice(name, result, existedBefore, err, rollbackErr, unsnapshotted)
-			}
+		if enableResult != nil && enableResult.RefreshError != "" {
+			enableResult.NextActionMessage = catalogRefreshFailureAdvice(name, result, existedBefore, err, rollbackErr, unsnapshotted)
 		}
 		return result, errors.Join(err, rollbackErr)
 	}
@@ -807,15 +800,13 @@ func (c *Client) CatalogRemove(ctx context.Context, name string, opts CatalogRem
 		DryRun:    opts.DryRun,
 	}
 
-	// The definitions go away, so a setting that overrides the saved one does
-	// not matter here.
 	disableResult, err := c.disableFeature(ctx, name, DisableFeatureOptions{
 		Now:       true,
 		Force:     opts.Force,
 		DryRun:    opts.DryRun,
 		NoRefresh: opts.NoRefresh,
 		Component: repo.Component,
-	}, false)
+	})
 	result.Disable = disableResult
 	if err != nil {
 		return result, err

@@ -15,13 +15,14 @@ helper and its own polkit policy, which ADR-0025 wants to make unnecessary.
 Turning a feature on is a larger permission than updating: it chooses which
 extensions the system runs.
 
-The SDK reported whether a restart is needed only in `NextActionMessage`, a text
-for people, and its refusals only as error texts.
+The SDK result of an enable or a disable is made for a person at a command line.
+It has advice and statements about what is installed and merged, and it does not
+list what was done before a failure.
 
 ## Decision
 
-The interface gets two methods, `EnableFeature` and `DisableFeature`. They do
-what the methods of the same name in the SDK and the command line do. Everything
+The interface gets two methods, `EnableFeature` and `DisableFeature`. They run
+the SDK methods of the same name, as the command line does. Everything
 that ADR-0025 decides about the service stays and applies to them, except the
 sentence that there is one method without names and options. The contract is
 [specs/varlink-interface.md](../specs/varlink-interface.md).
@@ -34,37 +35,31 @@ sentence that there is one method without names and options. The contract is
 - **The options are `now` and, to disable, `force`.** The caller cannot choose a
   definition directory, a component, a dry run or a refresh that is left out. A
   parameter that a method does not have is refused.
-- **An error carries the result.** The setting is saved before anything else, so
-  an operation can fail with a part of it done. `drop_in` in the result says
-  whether the setting was saved, and the other fields say what else was done.
-  `ExtensionsActive` has its own name, because a client can offer `force` then.
-- **Success means that it is so.** A saved setting that a drop-in of the
-  administrator overrides, and an extension link that could not be removed, are
-  errors. The SDK decides this, so the command line reports the same.
-- **The reply says what is there.** After the last step, also after a failure, the
-  SDK reads the setting in effect, the merged versions, the links and the images
-  from the system (`state`). Every statement about the system comes from that, in
-  one place, and never from the steps that ran. What cannot be read is called
-  not confirmed. The fixed text of an error says only what failed.
-- **The SDK says whether a restart is needed.** `FeatureActionResult` gets
-  `RebootRequired`, also in the JSON of the command line, so no client has to
-  read a text for people. The refusals become errors that `errors.Is` finds.
+- **The reply says what was done and what failed, and nothing else.** The SDK
+  notes each step when it ends (`FeatureSteps`). The reply has no advice, no
+  statement about a restart, and none about what is merged. systemd can leave out
+  an extension in a refresh that succeeds, so the steps do not tell that.
+- **A failed step is an error, and the error has the steps.** The setting is saved
+  before anything else, so an operation can fail with a part of it done. An
+  extension link that could not be removed is a failed step too, although the
+  command line only warns about it. `ExtensionsActive` has its own name, because a
+  client can offer `force` then.
+- **The refusals of the SDK become errors that `errors.Is` finds,** so the service
+  does not read texts. The command line and its JSON do not change.
 
 ## Consequences
 
-- A program without root can manage features completely, and needs no root helper
+- A program without root can enable and disable features, and needs no root helper
   for it.
+- A client that wants to show what is merged or linked, or which setting is in
+  effect, has to find that out itself.
 - A caller with permission can install every extension that the system's
   definitions name, but no other: the method takes a name, never a source.
 - An administrator who has allowed `update-features` has not allowed the new
   methods.
-- A client that loses the connection can read the setting, but that does not
-  tell whether the extensions were installed or removed. It must say that the
-  result is unknown.
-- The command line prints the same state, so its sentences after enable and
-  disable are longer than before.
-- The field names of `FeatureActionResult` are now also a Varlink contract. The
-  test that compares the types covers them.
+- A client that loses the connection does not know the result, and must say so.
+- The field names of `FeatureSteps` are also a Varlink contract. The test that
+  compares the types covers them.
 
 ## Alternatives considered
 
@@ -77,9 +72,9 @@ sentence that there is one method without names and options. The contract is
 - **Success for a partly finished operation, with a field for the failure:** a
   client that does not read the field would show a success. `UpdateFeatures`
   uses errors for this too.
-- **Texts for each path through the operation:** the first version did this. For
-  some combinations a text claimed an extension that was not there, or left out a
-  link that was.
+- **The SDK result as the reply, or a report of what the system has afterwards:**
+  both make statements about merged extensions, links and restarts that do not
+  follow from the steps, and each of them can be wrong on some system.
 - **Enable and then `UpdateFeatures`:** two actions mean two password questions,
   and the update would touch every other feature.
 

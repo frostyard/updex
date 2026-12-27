@@ -235,7 +235,7 @@ func TestUpdateReplies(t *testing.T) {
 		{
 			name: "activation incomplete", results: results, err: fmt.Errorf("refresh: %w", sysext.ErrActivationIncomplete),
 			wantError:      "org.frostyard.Updex.ActivationIncomplete",
-			wantParameters: `{` + features + `,"message":"` + textActivation + `"}`,
+			wantParameters: `{` + features + `,"message":"The activation of the extensions did not finish. A restart may finish it. The system log has the details."}`,
 		},
 		{
 			name: "failed", results: results, err: errors.New("sysext refresh failed: exit status 1"),

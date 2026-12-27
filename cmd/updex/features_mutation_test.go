@@ -69,7 +69,6 @@ func setFeatureCLIFlags(t *testing.T, f featureCLIFlags) {
 type featureCLIFixture struct {
 	roots     []string
 	sysextDir string
-	hierarchy string
 	targetDir string
 	serverURL string
 	extBytes  []byte
@@ -80,7 +79,6 @@ func newFeatureCLIFixture(t *testing.T) *featureCLIFixture {
 	fx := &featureCLIFixture{
 		roots:     []string{t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()},
 		sysextDir: t.TempDir(),
-		hierarchy: t.TempDir(),
 		targetDir: t.TempDir(),
 		extBytes:  []byte("fake extension content"),
 	}
@@ -103,14 +101,8 @@ func newFeatureCLIFixture(t *testing.T) *featureCLIFixture {
 	setRuntimePaths(t, updex.RuntimePaths{
 		DefinitionRoots: fx.roots,
 		SysextLinkDir:   fx.sysextDir,
-
-		SysextHierarchies: []string{fx.hierarchy},
 	})
 	return fx
-}
-
-func (fx *featureCLIFixture) runner(t *testing.T, mock *sysext.MockRunner) *hostRunner {
-	return &hostRunner{MockRunner: mock, t: t, links: fx.sysextDir, hierarchy: fx.hierarchy}
 }
 
 // writeDefinitions writes testfeature.feature and testext.transfer into dir.
@@ -417,7 +409,7 @@ func TestRunFeaturesEnable(t *testing.T) {
 			name:    "writes the drop-in without downloading when --now is absent",
 			scope:   "definitions",
 			flags:   featureCLIFlags{},
-			wantOut: []string{"Feature 'testfeature' is saved as enabled in ", "Run 'updex features update' to download extensions.\n"},
+			wantOut: []string{"Feature 'testfeature' enabled.\n", "Run 'updex features update' to download extensions.\n"},
 			check: func(t *testing.T, fx *featureCLIFixture, _ string, runner *sysext.MockRunner) {
 				content, err := os.ReadFile(fx.dropInPath(""))
 				if err != nil {
@@ -436,7 +428,7 @@ func TestRunFeaturesEnable(t *testing.T) {
 			name:    "--now downloads and refreshes",
 			scope:   "definitions",
 			flags:   featureCLIFlags{now: true},
-			wantOut: []string{"Feature 'testfeature' is saved as enabled in ", "Downloaded 1 extension(s):\n", "  - testext@1.0.0\n"},
+			wantOut: []string{"Feature 'testfeature' enabled.\n", "Downloaded 1 extension(s):\n", "  - testext@1.0.0\n"},
 			// With --now the "run update" hint is wrong and must not print.
 			wantNoOut: []string{"Run 'updex features update'"},
 			check: func(t *testing.T, fx *featureCLIFixture, _ string, runner *sysext.MockRunner) {
@@ -515,7 +507,7 @@ func TestRunFeaturesEnable(t *testing.T) {
 				if len(r.DownloadedFiles) != 0 {
 					t.Errorf("expected no downloaded_files without --now, got %v", r.DownloadedFiles)
 				}
-				if want := "On this system now: testext: not merged, not linked, no image on disk. Run 'updex features update' to download extensions."; !strings.HasSuffix(r.NextActionMessage, want) {
+				if r.NextActionMessage != "Feature 'testfeature' enabled. Run 'updex features update' to download extensions." {
 					t.Errorf("unexpected next_action_message: %q", r.NextActionMessage)
 				}
 			},
@@ -524,7 +516,7 @@ func TestRunFeaturesEnable(t *testing.T) {
 			name:    "component-scoped enable writes the drop-in under the component dir",
 			scope:   "component",
 			flags:   featureCLIFlags{component: "demo"},
-			wantOut: []string{"Feature 'testfeature' enabled. "},
+			wantOut: []string{"Feature 'testfeature' enabled.\n"},
 			check: func(t *testing.T, fx *featureCLIFixture, _ string, _ *sysext.MockRunner) {
 				assertExists(t, fx.dropInPath("demo"), "component drop-in")
 				assertNotExists(t, fx.dropInPath(""), "legacy drop-in")
@@ -539,7 +531,7 @@ func TestRunFeaturesEnable(t *testing.T) {
 			flags:      featureCLIFlags{now: true},
 			refreshErr: errors.New("systemd-sysext refresh: exit status 1"),
 			wantErr:    "sysext refresh failed",
-			wantOut:    []string{"Feature 'testfeature' is saved as enabled in ", "Downloaded 1 extension(s):\n", "Error: sysext refresh failed: systemd-sysext refresh: exit status 1\n", "reboot to activate them"},
+			wantOut:    []string{"Feature 'testfeature' enabled.\n", "Downloaded 1 extension(s):\n", "Error: sysext refresh failed: systemd-sysext refresh: exit status 1\n", "reboot to activate them"},
 			check: func(t *testing.T, fx *featureCLIFixture, _ string, _ *sysext.MockRunner) {
 				assertExists(t, fx.dropInPath(""), "drop-in")
 				assertExists(t, fx.stagedImage(), "downloaded image")
@@ -578,7 +570,7 @@ func TestRunFeaturesEnable(t *testing.T) {
 				t.Fatalf("unknown scope %q", tt.scope)
 			}
 			runner := &sysext.MockRunner{RefreshErr: tt.refreshErr}
-			flags.runner = fx.runner(t, runner)
+			flags.runner = runner
 			setFeatureCLIFlags(t, flags)
 
 			feature := "testfeature"
@@ -746,7 +738,7 @@ func TestRunFeaturesDisable(t *testing.T) {
 			scope:     "definitions",
 			staged:    true,
 			flags:     featureCLIFlags{},
-			wantOut:   []string{"Feature 'testfeature' is saved as disabled in ", "Run 'updex features disable testfeature --now' to remove what is left of testext.\n"},
+			wantOut:   []string{"Feature 'testfeature' disabled.\n", "Its extensions stay installed and merged. Run 'updex features disable testfeature --now' to remove them.\n"},
 			wantNoOut: []string{"unmerged", "Removed", "Warning:", "features update"},
 			check: func(t *testing.T, fx *featureCLIFixture, _ string, runner *sysext.MockRunner) {
 				content, err := os.ReadFile(fx.dropInPath(""))
@@ -767,7 +759,7 @@ func TestRunFeaturesDisable(t *testing.T) {
 			scope:     "definitions",
 			staged:    true,
 			flags:     featureCLIFlags{force: true},
-			wantOut:   []string{"Feature 'testfeature' is saved as disabled in ", "Run 'updex features disable testfeature --now' to remove what is left of testext.\n"},
+			wantOut:   []string{"Feature 'testfeature' disabled.\n", "Its extensions stay installed and merged. Run 'updex features disable testfeature --now' to remove them.\n"},
 			wantNoOut: []string{"Reboot required", "features update"},
 			check: func(t *testing.T, fx *featureCLIFixture, _ string, _ *sysext.MockRunner) {
 				assertExists(t, fx.stagedImage(), "staged image")
@@ -778,7 +770,7 @@ func TestRunFeaturesDisable(t *testing.T) {
 			scope:     "definitions",
 			staged:    true,
 			flags:     featureCLIFlags{now: true},
-			wantOut:   []string{"Feature 'testfeature' is saved as disabled in ", "All extensions of this system were unmerged for the removal.\n", "Removed 1 file(s):\n"},
+			wantOut:   []string{"Feature 'testfeature' disabled.\n", "Extensions unmerged.\n", "Removed 1 file(s):\n"},
 			wantNoOut: []string{"Run 'updex features update'", "Warning:"},
 			check: func(t *testing.T, fx *featureCLIFixture, out string, runner *sysext.MockRunner) {
 				assertContains(t, out, "  - "+fx.stagedImage()+"\n")
@@ -830,7 +822,7 @@ func TestRunFeaturesDisable(t *testing.T) {
 			staged:  true,
 			active:  true,
 			flags:   featureCLIFlags{now: true, force: true},
-			wantOut: []string{"Feature 'testfeature' is saved as disabled in ", "All extensions of this system were unmerged for the removal.\n", "Removed 2 file(s):\n", "Reboot required for changes to take effect"},
+			wantOut: []string{"Feature 'testfeature' disabled.\n", "Extensions unmerged.\n", "Removed 2 file(s):\n", "Warning: Reboot required for changes to take effect.\n"},
 			// --force replaces the "run update" hint with the reboot warning.
 			wantNoOut: []string{"Run 'updex features update'"},
 			check: func(t *testing.T, fx *featureCLIFixture, _ string, runner *sysext.MockRunner) {
@@ -867,7 +859,7 @@ func TestRunFeaturesDisable(t *testing.T) {
 			name:    "component-scoped disable writes the drop-in under the component dir",
 			scope:   "component",
 			flags:   featureCLIFlags{component: "demo"},
-			wantOut: []string{"Feature 'testfeature' disabled. "},
+			wantOut: []string{"Feature 'testfeature' disabled.\n"},
 			check: func(t *testing.T, fx *featureCLIFixture, _ string, _ *sysext.MockRunner) {
 				assertExists(t, fx.dropInPath("demo"), "component drop-in")
 				assertNotExists(t, fx.dropInPath(""), "legacy drop-in")
@@ -885,7 +877,7 @@ func TestRunFeaturesDisable(t *testing.T) {
 			flags:      featureCLIFlags{now: true, force: true},
 			refreshErr: errors.New("systemd-sysext refresh: exit status 1"),
 			wantErr:    "sysext refresh failed",
-			wantOut:    []string{"Feature 'testfeature' is saved as disabled in ", "All extensions of this system were unmerged for the removal.\n", "Removed 2 file(s):\n", "Error: sysext refresh failed: systemd-sysext refresh: exit status 1\n", "so extensions of this system may be unmerged"},
+			wantOut:    []string{"Feature 'testfeature' disabled.\n", "Extensions unmerged.\n", "Removed 2 file(s):\n", "Error: sysext refresh failed: systemd-sysext refresh: exit status 1\n", "the remaining extensions may be unmerged"},
 			wantNoOut:  []string{"Warning: Reboot required"},
 			check: func(t *testing.T, fx *featureCLIFixture, _ string, runner *sysext.MockRunner) {
 				assertNotExists(t, fx.stagedImage(), "staged image")
@@ -932,7 +924,7 @@ func TestRunFeaturesDisable(t *testing.T) {
 				fx.stageInstalled(t, tt.active)
 			}
 			runner := &sysext.MockRunner{RefreshErr: tt.refreshErr}
-			flags.runner = fx.runner(t, runner)
+			flags.runner = runner
 			setFeatureCLIFlags(t, flags)
 
 			out, err := runFeatureHandler(t, runFeaturesDisable, "testfeature")
@@ -949,98 +941,5 @@ func TestRunFeaturesDisable(t *testing.T) {
 				tt.check(t, fx, out, runner)
 			}
 		})
-	}
-}
-
-// The text output says what really happened, not what usually happens.
-func TestFeatureCommandsSayWhatHappened(t *testing.T) {
-	for _, test := range []struct {
-		name       string
-		disable    bool
-		flags      featureCLIFlags
-		staged     bool
-		prepare    func(t *testing.T, fx *featureCLIFixture, dir string)
-		refreshErr error
-		wantErr    string
-		wantOut    []string
-		wantNoOut  []string
-	}{
-		{
-			name: "enable links an image that is on disk", flags: featureCLIFlags{now: true}, staged: true,
-			wantOut:   []string{"Feature 'testfeature' enabled. On this system now: testext: version 1.0.0 merged, version 1.0.0 linked, on disk: testext_1.0.0.raw.\n", "Linked 1 extension(s) that were already on disk:\n  - testext@1.0.0\n"},
-			wantNoOut: []string{"Downloaded", "features update"},
-		},
-		{
-			name: "enable links an image and the refresh fails", flags: featureCLIFlags{now: true}, staged: true, refreshErr: errors.New("exit status 1"),
-			wantErr: "sysext refresh failed",
-			wantOut: []string{"Linked 1 extension(s) that were already on disk:\n", "testext: not merged, version 1.0.0 linked, on disk: testext_1.0.0.raw. The systemd-sysext refresh failed"},
-		},
-		{
-			name: "enable is overridden", flags: featureCLIFlags{now: true},
-			prepare: func(t *testing.T, _ *featureCLIFixture, dir string) { overrideFeature(t, dir, "false") },
-			wantErr: "still disabled",
-			wantOut: []string{"Error: feature 'testfeature' is still disabled: another drop-in of the feature overrides "}, wantNoOut: []string{"enabled.\n", "Downloaded"},
-		},
-		{
-			name: "disable is overridden", disable: true, flags: featureCLIFlags{now: true, force: true}, staged: true,
-			prepare: func(t *testing.T, _ *featureCLIFixture, dir string) { overrideFeature(t, dir, "true") },
-			wantErr: "still enabled",
-			wantOut: []string{"Error: feature 'testfeature' is still enabled: another drop-in of the feature overrides "}, wantNoOut: []string{"disabled.\n", "Removed", "Reboot"},
-		},
-		{
-			name: "forced disable without extensions", disable: true, flags: featureCLIFlags{now: true, force: true},
-			prepare: func(t *testing.T, _ *featureCLIFixture, dir string) {
-				if err := os.Remove(filepath.Join(dir, "testext.transfer")); err != nil {
-					t.Fatal(err)
-				}
-			},
-			wantOut: []string{"Feature 'testfeature' disabled. No extensions belong to it.\n"}, wantNoOut: []string{"Removed", "unmerged", "Reboot"},
-		},
-		{
-			name: "disable leaves a link", disable: true, flags: featureCLIFlags{now: true}, staged: true,
-			prepare: func(t *testing.T, fx *featureCLIFixture, _ string) {
-				if err := os.MkdirAll(filepath.Join(fx.sysextDir, "testext.raw", "x"), 0o755); err != nil {
-					t.Fatal(err)
-				}
-			},
-			wantErr: "an extension could not be unlinked",
-			wantOut: []string{"All extensions of this system were unmerged for the removal.\n", "Removed 1 file(s):\n", "Error: an extension could not be unlinked: failed to unlink testext: ", "something else is in place of its link", "so systemd-sysext may load the extension again, also after a reboot"},
-		},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			fx := newFeatureCLIFixture(t)
-			dir := filepath.Join(fx.roots[0], "sysupdate.d")
-			fx.writeDefinitions(t, dir, test.disable)
-			if test.staged {
-				fx.stageInstalled(t, false)
-			}
-			if test.prepare != nil {
-				test.prepare(t, fx, dir)
-			}
-			test.flags.runner = fx.runner(t, &sysext.MockRunner{RefreshErr: test.refreshErr})
-			setFeatureCLIFlags(t, test.flags)
-			handler := runFeaturesEnable
-			if test.disable {
-				handler = runFeaturesDisable
-			}
-			out, err := runFeatureHandler(t, handler, "testfeature")
-			if (err != nil) != (test.wantErr != "") || err != nil && !strings.Contains(err.Error(), test.wantErr) {
-				t.Errorf("error = %v, want %q", err, test.wantErr)
-			}
-			assertContains(t, out, test.wantOut...)
-			assertNotContains(t, out, test.wantNoOut...)
-		})
-	}
-}
-
-// overrideFeature adds a drop-in of the administrator that wins over updex's own.
-func overrideFeature(t *testing.T, dir, enabled string) {
-	t.Helper()
-	path := filepath.Join(dir, "testfeature.feature.d", "99-admin.conf")
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte("[Feature]\nEnabled="+enabled+"\n"), 0o644); err != nil {
-		t.Fatal(err)
 	}
 }

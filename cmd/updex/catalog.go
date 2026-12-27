@@ -346,7 +346,7 @@ func runCatalogRemove(cmd *cobra.Command, args []string) error {
 
 	fmt.Printf("Removed %s/%s.\n", result.Repo, result.Name)
 	printFileList("Deleted %d definition file(s):", result.RemovedFiles)
-	if result.Disable != nil && result.Disable.RebootRequired {
+	if catalogRemoveForce {
 		fmt.Printf("Warning: Reboot required for changes to take effect.\n")
 	}
 
