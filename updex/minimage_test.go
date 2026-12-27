@@ -841,8 +841,8 @@ func TestUpdateFeatures_RefreshGate_RunningImageTooOld(t *testing.T) {
 			t.Errorf("RefreshSkipped = %q, want it to contain %q", skipped, want)
 		}
 	}
-	if r := results[0].Results[0]; r.Error != "" || r.NeedsImage != "" || !r.Installed {
-		t.Errorf("transfer result = %+v, want installed without an error", r)
+	if r := results[0].Results[0]; r.Error != "" || r.NeedsImage != "" || !r.Installed || r.NextActionMessage != "Reboot required to activate changes" {
+		t.Errorf("transfer result = %+v, want installed with reboot advice and no error", r)
 	}
 	if !strings.Contains(h.out.String(), "refresh skipped") {
 		t.Errorf("reporter output does not warn about the skipped refresh: %q", h.out.String())

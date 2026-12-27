@@ -1157,7 +1157,6 @@ func (c *Client) updateFeatures(ctx context.Context, opts UpdateFeaturesOptions,
 					c.msg("Would install version %s", v)
 				} else {
 					result.Installed = true
-					result.NextActionMessage = "Reboot required to activate changes"
 					c.msg("Installed version %s", v)
 				}
 			} else {
@@ -1170,7 +1169,6 @@ func (c *Client) updateFeatures(ctx context.Context, opts UpdateFeaturesOptions,
 					// link). The link now points at this version, so the host
 					// needs a refresh or reboot to run it.
 					result.Linked = true
-					result.NextActionMessage = "Reboot required to activate changes"
 					c.msg("Linked staged version %s for %s", v, result.Component)
 				} else {
 					c.msg("Version %s already installed and current", v)
@@ -1245,6 +1243,15 @@ func (c *Client) updateFeatures(ctx context.Context, opts UpdateFeaturesOptions,
 		}
 	default:
 		c.msg("Skipping sysext refresh (--no-refresh)")
+	}
+	if refreshState != refreshDone {
+		for _, feature := range allResults {
+			for i := range feature.Results {
+				if feature.Results[i].Linked {
+					feature.Results[i].NextActionMessage = "Reboot required to activate changes"
+				}
+			}
+		}
 	}
 	if run != nil {
 		run.refresh = refreshState

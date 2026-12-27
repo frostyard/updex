@@ -227,8 +227,12 @@ version with the version the systemd-sysext link in `/var/lib/extensions`
 points to, because that link is the image systemd-sysext merges. If no usable link
 exists it falls back to the staged image. A link still on an older image
 therefore shows an update, and `features update` repoints the link without
-downloading again and reports that a reboot activates it. The JSON field
-`current_version` keeps this meaning.
+downloading again. The JSON field `current_version` keeps this meaning.
+
+For a newly linked image (downloaded or already staged),
+`features update --json` includes reboot advice in `next_action_message` only
+if the refresh was disabled, skipped, or failed. A successful refresh omits
+that message.
 
 ### Running and linked versions
 
