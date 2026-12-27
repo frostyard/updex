@@ -42,6 +42,8 @@ func (r *slowRunner) LinkToSysextAt(t *config.Transfer, dir string) error {
 type limitHost struct {
 	t                          *testing.T
 	definitions, images, links string
+	merged                     string // the hierarchy with the merged state
+	lock                       string
 	commands                   string // one line for each refresh command that ended
 	runner                     *slowRunner
 }
@@ -53,6 +55,7 @@ func newLimitHost(t *testing.T, refresh, sysusers string) *limitHost {
 	root := t.TempDir()
 	h := &limitHost{
 		t: t, definitions: filepath.Join(root, "sysupdate.d"), images: t.TempDir(), links: t.TempDir(),
+		merged: t.TempDir(), lock: filepath.Join(root, "lock"),
 		commands: filepath.Join(root, "commands"), runner: &slowRunner{},
 	}
 	if err := os.Mkdir(h.definitions, 0o755); err != nil {
@@ -141,10 +144,10 @@ func (h *limitHost) client() *updex.Client {
 	return updex.NewClient(updex.ClientConfig{SysextRunner: h.runner, Paths: updex.RuntimePaths{
 		DefinitionRoots:   []string{filepath.Dir(h.definitions)},
 		SysextLinkDir:     h.links,
-		SysextHierarchies: []string{h.t.TempDir()},
+		SysextHierarchies: []string{h.merged},
 		RunExtensionsDir:  h.t.TempDir(),
 		RollbackDir:       h.t.TempDir(),
-		LockPath:          filepath.Join(h.t.TempDir(), "lock"),
+		LockPath:          h.lock,
 		LastRunPath:       filepath.Join(h.t.TempDir(), "last-run.json"),
 	}})
 }

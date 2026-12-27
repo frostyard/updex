@@ -235,7 +235,13 @@ files in `packaging/`:
 - `/usr/lib/systemd/system/updex-varlink@.service`
 - `/usr/lib/systemd/system/sockets.target.wants/updex-varlink.socket`, a link
   that starts the socket at boot
-- `/usr/share/polkit-1/actions/org.frostyard.Updex.policy`
+- `/usr/share/polkit-1/actions/org.frostyard.Updex.policy`, with two actions:
+  `org.frostyard.Updex.update-features` for updates and
+  `org.frostyard.Updex.change-features` to enable and disable features
+
+To let a group update without a password, but not enable or disable features, an
+administrator adds a polkit rule for the first action only. The package ships no
+rule.
 
 An image needs no preset for it: the socket has no `[Install]` section, so
 `systemctl preset-all` does not change it. After an installation on a running

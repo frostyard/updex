@@ -903,6 +903,11 @@ func TestEnableFeature_Now_RefreshGate_RunningImageTooOld(t *testing.T) {
 	if !strings.Contains(result.NextActionMessage, "Reboot") {
 		t.Errorf("NextActionMessage = %q, want it to say to reboot", result.NextActionMessage)
 	}
+
+	// The second time the image is already linked. It still waits.
+	if result, err := h.client.EnableFeature(t.Context(), "toolfeature", EnableFeatureOptions{Now: true}); err != nil || result.RefreshSkipped == "" || !result.RebootRequired {
+		t.Errorf("EnableFeature again = %+v, %v, want RebootRequired", result, err)
+	}
 }
 
 // A pending link of another feature, linked earlier and not merged, is

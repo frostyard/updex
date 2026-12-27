@@ -8,8 +8,13 @@ import (
 	"github.com/godbus/dbus/v5"
 )
 
-// polkitAction is defined in packaging/org.frostyard.Updex.policy.
-const polkitAction = "org.frostyard.Updex.update-features"
+// The polkit actions are defined in packaging/org.frostyard.Updex.policy. An
+// administrator can allow one without the other.
+const (
+	actionUpdate = "org.frostyard.Updex.update-features"
+	// actionChange is the action of EnableFeature and DisableFeature.
+	actionChange = "org.frostyard.Updex.change-features"
+)
 
 const polkitAllowInteraction = uint32(1)
 
@@ -29,15 +34,15 @@ type polkitResult struct {
 	Details    map[string]string
 }
 
-// askPolkit returns nil only when polkit says that p may update. The end of
+// askPolkit returns nil only when polkit allows the action for p. The end of
 // ctx closes the bus connection, and polkit then withdraws an open question.
-func askPolkit(ctx context.Context, p *peer, interactive bool) error {
+func askPolkit(ctx context.Context, p *peer, action string, interactive bool) error {
 	bus, err := dbus.ConnectSystemBus(dbus.WithContext(ctx))
 	if err != nil {
 		return fmt.Errorf("cannot ask polkit: %w", err)
 	}
 	defer func() { _ = bus.Close() }()
-	result, err := checkAuthorization(ctx, bus, p, polkitAction, interactive)
+	result, err := checkAuthorization(ctx, bus, p, action, interactive)
 	if err != nil {
 		return fmt.Errorf("cannot ask polkit: %w", err)
 	}

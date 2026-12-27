@@ -203,6 +203,11 @@ and exits non-zero (`refresh_error` in JSON). After `enable --now` (and
 `disable --now`, the remaining extensions may stay unmerged: run
 `systemd-sysext refresh` manually or reboot (their accounts already exist).
 
+`features enable --json` and `features disable --json` have
+`"reboot_required": true` when something that the command did takes effect only
+after a reboot, also when the command failed. `catalog add` and `catalog remove`
+have it inside `enable` and `disable`.
+
 ### Accounts and paths
 
 With `--now` (and `update` without `--no-refresh`),
@@ -655,11 +660,12 @@ disables `updex-suite-switch.service`.
   not survive an image update: an image preset can enable it again. To stop one
   sysext, run `updex features disable <name>`.
 
-### Updates for programs without root
+### Updates and changes for programs without root
 
 The package also ships `updex-varlink.socket`. Through it, a program or
-`varlinkctl` can ask for the same update as `sudo updex features update`, and
-polkit decides whether the caller may. The socket is on by default and
+`varlinkctl` can ask for the same update as `sudo updex features update`, and for
+the same changes as `updex features enable` and `disable`. polkit decides
+whether the caller may, separately for updates and for changes. The socket is on by default and
 needs systemd 262 or later. See the [Varlink interface](varlink-interface.md).
 
 ### Global flags

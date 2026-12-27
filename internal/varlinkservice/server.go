@@ -17,6 +17,7 @@ import (
 	"log"
 	"net"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -31,6 +32,10 @@ const (
 	errUpdateFailed         = interfaceName + ".UpdateFailed"
 	errOperationInProgress  = interfaceName + ".OperationInProgress"
 
+	errExtensionsActive            = interfaceName + ".ExtensionsActive"
+	errFeatureActivationIncomplete = interfaceName + ".FeatureActivationIncomplete"
+	errFeatureChangeFailed         = interfaceName + ".FeatureChangeFailed"
+
 	errInterfaceNotFound = serviceInterfaceName + ".InterfaceNotFound"
 	errMethodNotFound    = serviceInterfaceName + ".MethodNotFound"
 	errInvalidParameter  = serviceInterfaceName + ".InvalidParameter"
@@ -43,9 +48,10 @@ const (
 	// service keep in memory. A valid call is far smaller.
 	maxMessage = 64 << 10
 
-	// updateTimeout stops the downloads of an update. Links and the refresh
-	// do not get it: they run to their end. It starts when polkit has given
-	// permission, so the time a person needs for the password does not count.
+	// updateTimeout stops the downloads of an update or of an enabled feature.
+	// Links and the refresh do not get it: they run to their end. It starts
+	// when polkit has given permission, so the time a person needs for the
+	// password does not count.
 	updateTimeout = 5 * time.Minute
 
 	// messageTimeout bounds the wait for a complete call and for the client
@@ -65,12 +71,15 @@ type Service struct {
 	Version string
 	// Update runs the update.
 	Update func(ctx context.Context) ([]updex.UpdateFeaturesResult, error)
+	// Enable and Disable change one feature. Their result is never nil.
+	Enable  func(ctx context.Context, feature string, opts updex.EnableFeatureOptions) (*updex.FeatureActionResult, error)
+	Disable func(ctx context.Context, feature string, opts updex.DisableFeatureOptions) (*updex.FeatureActionResult, error)
 	// Log receives one line for each step of a request.
 	Log *log.Logger
 
 	// authorize asks polkit about a peer that is not root. It returns nil
-	// only when polkit allows the update. A nil field means the real polkit.
-	authorize func(ctx context.Context, p *peer, interactive bool) error
+	// only when polkit allows the action. A nil field means the real polkit.
+	authorize func(ctx context.Context, p *peer, action string, interactive bool) error
 	// identify returns the process at the other end. A nil field means
 	// identifyPeer.
 	identify func(conn *net.UnixConn) (*peer, error)
@@ -97,6 +106,13 @@ type updateReply struct {
 	Message  string                       `json:"message,omitempty"`
 }
 
+// changeReply is the reply of EnableFeature and DisableFeature and the
+// parameters of their errors that carry a result.
+type changeReply struct {
+	Result  updex.FeatureActionResult `json:"result"`
+	Message string                    `json:"message,omitempty"`
+}
+
 // Serve answers calls until the client closes the connection or ctx ends. At
 // the end of ctx the client loses its connection and gets no reply. Serve
 // gives up on a client that does not send a complete call, or does not take
@@ -106,8 +122,8 @@ func (s *Service) Serve(ctx context.Context, conn *net.UnixConn) error {
 	if err != nil {
 		return err
 	}
-	// systemd stops the service. The connection ends now, also when the update
-	// waits for a command that hangs. A Close would not reach the client,
+	// systemd stops the service. The connection ends now, also when the
+	// operation waits for a command that hangs. A Close would not reach the client,
 	// because watchHangup has a second descriptor.
 	hangUp := func() {
 		_ = conn.CloseRead()
@@ -142,7 +158,7 @@ func (s *Service) Serve(ctx context.Context, conn *net.UnixConn) error {
 			return nil
 		}
 		if ctx.Err() != nil {
-			// What the update reports now is the work of the stop.
+			// What the operation reports now is the work of the stop.
 			s.Log.Printf("The service was stopped; the client gets no reply")
 			hangUp() // the AfterFunc may not have run yet
 			return nil
@@ -181,6 +197,10 @@ func (s *Service) dispatch(ctx context.Context, conn *net.UnixConn, gone <-chan 
 		return describe(c.Parameters)
 	case interfaceName + ".UpdateFeatures":
 		return s.updateFeatures(ctx, conn, gone, c.Parameters)
+	case interfaceName + ".EnableFeature":
+		return s.enableFeature(ctx, conn, gone, c.Parameters)
+	case interfaceName + ".DisableFeature":
+		return s.disableFeature(ctx, conn, gone, c.Parameters)
 	}
 	name := c.Method[:max(strings.LastIndex(c.Method, "."), 0)]
 	if name != interfaceName && name != serviceInterfaceName {
@@ -213,37 +233,51 @@ func invalidParameter(name string) *reply {
 	return &reply{Error: errInvalidParameter, Parameters: map[string]string{"parameter": name}}
 }
 
-// interactiveParameter reads the only parameter of UpdateFeatures. It refuses
-// any other one, so a caller never believes that an option took effect.
-func interactiveParameter(parameters json.RawMessage) (bool, *reply) {
-	const name = "allowInteractiveAuthentication"
-	var fields map[string]json.RawMessage
+// interactiveParameter is the parameter that every method has.
+const interactiveParameter = "allowInteractiveAuthentication"
+
+// featureName is what the methods accept as the name of a feature: something
+// that can be a file name and that is one line in the journal.
+var featureName = regexp.MustCompile(`^[^/[:cntrl:]]{1,255}$`)
+
+// readParameters stores the parameters of a call in fields. It refuses any
+// other parameter, so a caller never believes that an option took effect.
+func readParameters(parameters json.RawMessage, fields map[string]any) *reply {
+	var given map[string]json.RawMessage
 	if len(parameters) > 0 {
-		if err := json.Unmarshal(parameters, &fields); err != nil {
-			return false, invalidParameter("parameters")
+		if err := json.Unmarshal(parameters, &given); err != nil {
+			return invalidParameter("parameters")
 		}
 	}
-	var interactive bool
-	for field, value := range fields {
-		if field != name || json.Unmarshal(value, &interactive) != nil {
-			return false, invalidParameter(field)
+	for name, value := range given {
+		field, ok := fields[name]
+		if !ok || json.Unmarshal(value, field) != nil {
+			return invalidParameter(name)
 		}
 	}
-	return interactive, nil
+	return nil
 }
 
-// updateFeatures asks for permission and then runs the update. Until polkit
-// has given permission it reads nothing from the network and writes nothing.
-func (s *Service) updateFeatures(ctx context.Context, conn *net.UnixConn, gone <-chan struct{}, parameters json.RawMessage) *reply {
-	interactive, invalid := interactiveParameter(parameters)
-	if invalid != nil {
-		return invalid
-	}
-	err := s.permit(ctx, conn, gone, interactive)
+// operation is one call that polkit must allow.
+type operation struct {
+	// name says in the journal what the call does.
+	name string
+	// action is the polkit action.
+	action      string
+	interactive bool
+	// run does the work and returns the reply. Its context has the time limit.
+	run func(ctx context.Context) *reply
+}
+
+// perform asks for permission and then runs the operation. Until polkit has
+// given permission it reads nothing from the network and writes nothing. It
+// returns nil when the client left before the start.
+func (s *Service) perform(ctx context.Context, conn *net.UnixConn, gone <-chan struct{}, op operation) *reply {
+	err := s.permit(ctx, conn, gone, op)
 	// The client can leave while its permission arrives. Ask the socket: the
 	// watcher that closes gone can be late.
 	if ctx.Err() == nil && hungUp(conn) {
-		s.Log.Printf("The client left before the update started; nothing was changed")
+		s.Log.Printf("The client left before the start; nothing was changed")
 		return nil
 	}
 	if err != nil {
@@ -251,18 +285,69 @@ func (s *Service) updateFeatures(ctx context.Context, conn *net.UnixConn, gone <
 			s.Log.Printf("Stopped before permission was given; nothing was changed")
 			return nil
 		}
-		s.Log.Printf("Update refused, nothing was changed: %v", err)
+		s.Log.Printf("%s refused, nothing was changed: %v", op.name, err)
 		if errors.Is(err, errNeedsInteraction) {
 			return &reply{Error: errInteractionRequired, Parameters: struct{}{}}
 		}
 		return &reply{Error: errPermissionDenied, Parameters: struct{}{}}
 	}
 
-	// From here the connection no longer matters: an update that has started
-	// ends by itself.
-	s.Log.Printf("Permission given, the update starts")
+	// From here the connection no longer matters: an operation that has
+	// started ends by itself.
+	s.Log.Printf("%s: permission given, it starts", op.name)
 	ctx, cancel := context.WithTimeout(ctx, cmp.Or(s.updateLimit, updateTimeout))
 	defer cancel()
+	return op.run(ctx)
+}
+
+func (s *Service) updateFeatures(ctx context.Context, conn *net.UnixConn, gone <-chan struct{}, parameters json.RawMessage) *reply {
+	op := operation{name: "Update", action: actionUpdate, run: s.runUpdate}
+	if invalid := readParameters(parameters, map[string]any{interactiveParameter: &op.interactive}); invalid != nil {
+		return invalid
+	}
+	return s.perform(ctx, conn, gone, op)
+}
+
+func (s *Service) enableFeature(ctx context.Context, conn *net.UnixConn, gone <-chan struct{}, parameters json.RawMessage) *reply {
+	var feature string
+	var opts updex.EnableFeatureOptions
+	op := operation{action: actionChange, run: func(ctx context.Context) *reply {
+		result, err := s.Enable(ctx, feature, opts)
+		return s.changed(ctx, "enabled", result, err)
+	}}
+	if invalid := readParameters(parameters, map[string]any{
+		"feature": &feature, "now": &opts.Now, interactiveParameter: &op.interactive,
+	}); invalid != nil {
+		return invalid
+	}
+	if !featureName.MatchString(feature) {
+		return invalidParameter("feature")
+	}
+	op.name = fmt.Sprintf("Enabling %q", feature)
+	return s.perform(ctx, conn, gone, op)
+}
+
+func (s *Service) disableFeature(ctx context.Context, conn *net.UnixConn, gone <-chan struct{}, parameters json.RawMessage) *reply {
+	var feature string
+	var opts updex.DisableFeatureOptions
+	op := operation{action: actionChange, run: func(ctx context.Context) *reply {
+		result, err := s.Disable(ctx, feature, opts)
+		return s.changed(ctx, "disabled", result, err)
+	}}
+	if invalid := readParameters(parameters, map[string]any{
+		"feature": &feature, "now": &opts.Now, "force": &opts.Force, interactiveParameter: &op.interactive,
+	}); invalid != nil {
+		return invalid
+	}
+	if !featureName.MatchString(feature) {
+		return invalidParameter("feature")
+	}
+	op.name = fmt.Sprintf("Disabling %q", feature)
+	return s.perform(ctx, conn, gone, op)
+}
+
+// runUpdate runs the update and makes the reply.
+func (s *Service) runUpdate(ctx context.Context) *reply {
 	results, err := s.Update(ctx)
 	features := publicResults(results, err)
 	cause := "no error"
@@ -293,9 +378,29 @@ func (s *Service) updateFeatures(ctx context.Context, conn *net.UnixConn, gone <
 	return &reply{Error: name, Parameters: updateReply{Features: features, Message: message}}
 }
 
-// permit returns nil when the peer may update: it is root, or polkit allows
+// changed makes the reply about a feature that was to be enabled or disabled.
+// done is the word for that.
+func (s *Service) changed(ctx context.Context, done string, result *updex.FeatureActionResult, err error) *reply {
+	if err == nil {
+		s.Log.Printf("%s", redact(result.NextActionMessage))
+		return &reply{Parameters: changeReply{Result: publicChange(*result)}}
+	}
+	cause := redact(err.Error())
+	name, message := changeFailure(done, *result, err, ctx.Err())
+	if result.DropIn == "" {
+		s.Log.Printf("Nothing was changed: %s", cause)
+	} else {
+		s.Log.Printf("The feature %q is %s, but not everything was done: %s", result.Feature, done, cause)
+	}
+	if message == "" {
+		return &reply{Error: name, Parameters: struct{}{}}
+	}
+	return &reply{Error: name, Parameters: changeReply{Result: publicChange(*result), Message: message}}
+}
+
+// permit returns nil when the peer may start op: it is root, or polkit allows
 // it. A client that leaves cancels the question, and so does the end of ctx.
-func (s *Service) permit(ctx context.Context, conn *net.UnixConn, gone <-chan struct{}, interactive bool) error {
+func (s *Service) permit(ctx context.Context, conn *net.UnixConn, gone <-chan struct{}, op operation) error {
 	identify, authorize := s.identify, s.authorize
 	if identify == nil {
 		identify = identifyPeer
@@ -309,7 +414,7 @@ func (s *Service) permit(ctx context.Context, conn *net.UnixConn, gone <-chan st
 	}
 	defer p.close()
 
-	s.Log.Printf("Update requested by user %d (process %d)", p.uid, p.pid)
+	s.Log.Printf("%s requested by user %d (process %d)", op.name, p.uid, p.pid)
 	if p.uid != 0 {
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
@@ -320,7 +425,7 @@ func (s *Service) permit(ctx context.Context, conn *net.UnixConn, gone <-chan st
 			case <-ctx.Done():
 			}
 		}()
-		if err := authorize(ctx, p, interactive); err != nil {
+		if err := authorize(ctx, p, op.action, op.interactive); err != nil {
 			return err
 		}
 	}

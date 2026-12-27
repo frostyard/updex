@@ -385,6 +385,16 @@ type FeatureActionResult struct {
 	// feature is enabled and linked for the next boot, so it takes effect at
 	// the next boot instead. It is not an error.
 	RefreshSkipped string `json:"refresh_skipped,omitempty"`
+	// RebootRequired reports that what the action did takes effect only after
+	// a reboot: the refresh failed, was skipped, or did not follow a new link
+	// or an unmerge, or a disable with Now and Force has removed extensions.
+	// It is also set when the unmerge failed, because the merge state is then
+	// not known. A dry run never sets it.
+	RebootRequired bool `json:"reboot_required,omitempty"`
+	// ErrorClass is the class of the failed installation of an enable with
+	// Now, one of the error_class values of the last-run record. It is empty
+	// for every other failure.
+	ErrorClass string `json:"-"`
 }
 
 // RollbackTransfer reports what RollbackFeature did, or would do, for one

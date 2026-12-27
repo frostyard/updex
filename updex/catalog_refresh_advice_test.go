@@ -67,6 +67,9 @@ func TestCatalogAdd_RefreshFailureAdvice(t *testing.T) {
 		if result.Enable.Error == "" || result.Enable.RefreshError == "" {
 			t.Errorf("enable error fields must be preserved: %+v", result.Enable)
 		}
+		if result.Enable.RebootRequired {
+			t.Error("RebootRequired is set, but a reboot does not finish an add that was rolled back")
+		}
 		if _, err := os.Stat(filepath.Join(defRoot, "sysupdate.catalog-fedora.d")); !os.IsNotExist(err) {
 			t.Errorf("definitions left on disk: %v", err)
 		}

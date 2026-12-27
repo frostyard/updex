@@ -88,7 +88,9 @@ func TestVarlinkSocket(t *testing.T) {
 	}
 }
 
-// TestPolicyAlwaysAsksForAnAdministrator pins the one action and its defaults.
+// TestPolicyAlwaysAsksForAnAdministrator pins the two actions and their
+// defaults: one for updates and one for enabling and disabling, so that an
+// administrator can allow the first alone.
 func TestPolicyAlwaysAsksForAnAdministrator(t *testing.T) {
 	data, err := os.ReadFile("../packaging/org.frostyard.Updex.policy")
 	if err != nil {
@@ -110,6 +112,12 @@ func TestPolicyAlwaysAsksForAnAdministrator(t *testing.T) {
 	want := []action{{
 		ID:       "org.frostyard.Updex.update-features",
 		Message:  "Authentication is required to update enabled system features",
+		Any:      "auth_admin",
+		Inactive: "auth_admin",
+		Active:   "auth_admin_keep",
+	}, {
+		ID:       "org.frostyard.Updex.change-features",
+		Message:  "Authentication is required to enable or disable a system feature",
 		Any:      "auth_admin",
 		Inactive: "auth_admin",
 		Active:   "auth_admin_keep",

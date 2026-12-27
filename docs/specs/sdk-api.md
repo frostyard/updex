@@ -610,6 +610,19 @@ In dry-run mode, enable/disable skip writing drop-ins and skip sysext/filesystem
 
 Both methods reject missing or masked features before writing drop-ins. The drop-in target directory depends on where the feature file was discovered (`config.ComponentOfPath(f.FilePath)`): a feature found under a `sysupdate.<name>.d/` component writes to `/etc/sysupdate.<name>.d/<feature>.feature.d/00-updex.conf` (via `config.EtcComponentDir(name)`); a feature from the legacy default directory or a `ClientConfig.Definitions` override keeps the original `/etc/sysupdate.d/<feature>.feature.d/00-updex.conf` path. Dry-run returns that would-be path but leaves `FeatureActionResult.DropIn` empty because no file was written.
 
+**Refusals.** These errors mean that nothing was changed. `errors.Is` finds them; the error text names the feature or the extensions.
+
+| Error | Returned when |
+|-------|---------------|
+| `ErrFeatureNotFound` | the domain has no feature of that name (also `RollbackFeature`) |
+| `ErrFeatureMasked` | the feature is masked (also `RollbackFeature`) |
+| `ErrExtensionsActive` | `DisableFeature` with `Now` and without `Force` would remove an extension that is merged, or whose merge state could not be read |
+| `ErrRefreshBlocked` | `DisableFeature` with `Now` could not safely run the refresh that follows its unmerge |
+
+`ErrBusy` means the same. After any other error, `DropIn` says whether the setting was saved; `DownloadedFiles`, `RemovedFiles` and `Unmerged` list what was done before the failure.
+
+**`RebootRequired`** is true when what the action did takes effect only after a reboot: a refresh that failed, was skipped (`RefreshSkipped` or `NoRefresh`) or never ran after a new link or an unmerge, a failed unmerge, or a removal with `Force`. It is set with an error too, and never in a dry run. `CatalogAdd` clears it when a failed refresh made it roll back.
+
 **EnableFeatureOptions:**
 | Field | Type | Description |
 |-------|------|-------------|
@@ -947,6 +960,10 @@ type FeatureActionResult struct {
     PendingActivations []PendingActivation `json:"pending_activations,omitzero"` // other sysexts the refresh activates (see Refresh warning)
     Inactive           []InactiveTransfer  `json:"inactive,omitzero"`            // enable: transfers not downloaded because they are not active (see Activation rule)
     Kept               []KeptTransfer      `json:"kept,omitzero"`                // disable --now: transfers not removed because another enabled feature still activates them
+
+    RefreshSkipped string `json:"refresh_skipped,omitempty"` // enable --now: why the refresh was skipped (not an error)
+    RebootRequired bool   `json:"reboot_required,omitempty"` // what was done takes effect only after a reboot
+    ErrorClass     string `json:"-"`                         // enable --now: the class of a failed installation, an error_class value of the last-run record
 }
 
 // InactiveTransfer: a transfer a feature command did not act on.

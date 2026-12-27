@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/frostyard/std/reporter"
 	"github.com/frostyard/updex/v2/sysext"
@@ -29,6 +30,24 @@ const (
 	textFailed           = "The update did not finish." + seeLog
 
 	textRefreshSkipped = "refresh skipped: an extension could not be checked"
+)
+
+// The texts for a feature that was to be enabled or disabled.
+const (
+	textNoFeature        = "This system has no feature with this name. Nothing was changed."
+	textMasked           = "The feature is masked on this system. Nothing was changed."
+	textRefreshBlocked   = "The extensions cannot be removed now, because the running system may not be able to run another extension that would become active too. Nothing was changed. Disable the feature without removing its extensions, and restart."
+	textNotSaved         = "The setting of the feature could not be saved. Nothing was changed." + seeLog
+	textInstallTimeLimit = "The feature is enabled, but its extensions could not be installed within 5 minutes. The next update tries again." + seeLog
+	textInstallFailed    = "The feature is enabled, but its extensions could not be installed. The next update tries again." + seeLog
+	textEnableRefresh    = "The feature is enabled and its extensions are installed, but the refresh of the extensions failed. A restart activates them." + seeLog
+	textEnableActivation = "The feature is enabled and its extensions were merged, but their activation did not finish. A restart may finish it." + seeLog
+	textUnmergeFailed    = "The feature is disabled, but its extensions could not be removed. Extensions of this system may not be active until a restart." + seeLog
+	textRemoveFailed     = "The feature is disabled, but not all of its files could be removed. The extensions of this system are not active until a restart." + seeLog
+	textDisableRefresh   = "The feature is disabled and its extensions are removed, but the refresh failed. Other extensions may not be active until a restart." + seeLog
+	textDisableActivate  = "The feature is disabled and its extensions are removed. The other extensions were merged, but their activation did not finish. A restart may finish it." + seeLog
+
+	textRefreshError = "the refresh of the extensions failed"
 )
 
 // componentTexts has the text for each updex.UpdateResult.ErrorClass.
@@ -56,11 +75,7 @@ func publicResults(results []updex.UpdateFeaturesResult, err error) []updex.Upda
 	copy(public, results)
 	for i := range public {
 		feature := &public[i]
-		if tooOld := refreshTooOld.FindStringSubmatch(feature.RefreshSkipped); tooOld != nil && !errors.Is(err, updex.ErrRefreshUnchecked) {
-			feature.RefreshSkipped = tooOld[1]
-		} else if feature.RefreshSkipped != "" {
-			feature.RefreshSkipped = textRefreshSkipped
-		}
+		feature.RefreshSkipped = publicSkipped(feature.RefreshSkipped, errors.Is(err, updex.ErrRefreshUnchecked))
 		feature.Results = slices.Clone(feature.Results)
 		for j := range feature.Results {
 			component := &feature.Results[j]
@@ -75,6 +90,40 @@ func publicResults(results []updex.UpdateFeaturesResult, err error) []updex.Upda
 		}
 	}
 	return public
+}
+
+// publicSkipped returns the text for the caller about a refresh that was left
+// out.
+func publicSkipped(skipped string, unchecked bool) string {
+	if skipped == "" {
+		return ""
+	}
+	if tooOld := refreshTooOld.FindStringSubmatch(skipped); tooOld != nil && !unchecked {
+		return tooOld[1]
+	}
+	return textRefreshSkipped
+}
+
+// publicChange returns result with the texts for the caller. Error is only the
+// cause of a failed installation; the message of the reply says the rest.
+func publicChange(result updex.FeatureActionResult) updex.FeatureActionResult {
+	if result.RefreshSkipped != "" {
+		skipped := publicSkipped(result.RefreshSkipped, false)
+		result.NextActionMessage = strings.ReplaceAll(result.NextActionMessage, result.RefreshSkipped, skipped)
+		result.RefreshSkipped = skipped
+	}
+	if result.RefreshError != "" {
+		result.RefreshError = textRefreshError
+	}
+	result.Error = ""
+	if result.ErrorClass != "" {
+		text, ok := componentTexts[result.ErrorClass]
+		if !ok {
+			text = "an extension could not be installed"
+		}
+		result.Error = text
+	}
+	return result
 }
 
 // urlText is the rest of a line from the first URL on. The text after a URL
@@ -136,4 +185,43 @@ func failure(results []updex.UpdateFeaturesResult, err, limit error) (name, mess
 		return errUpdateFailed, textRefreshUnchecked
 	}
 	return errUpdateFailed, textFailed
+}
+
+// changeFailure returns the error name and the message for a feature that was
+// to be enabled or disabled (done) when that ended with err. limit is the error
+// of the context. The message is empty for an error without parameters.
+//
+// The SDK saves the setting first, so without a DropIn nothing was changed.
+func changeFailure(done string, result updex.FeatureActionResult, err, limit error) (name, message string) {
+	enabled := done == "enabled"
+	incomplete := errors.Is(err, sysext.ErrActivationIncomplete)
+	switch {
+	case errors.Is(err, updex.ErrBusy):
+		return errOperationInProgress, ""
+	case errors.Is(err, updex.ErrExtensionsActive):
+		return errExtensionsActive, ""
+	case errors.Is(err, updex.ErrFeatureNotFound):
+		return errFeatureChangeFailed, textNoFeature
+	case errors.Is(err, updex.ErrFeatureMasked):
+		return errFeatureChangeFailed, textMasked
+	case errors.Is(err, updex.ErrRefreshBlocked):
+		return errFeatureChangeFailed, textRefreshBlocked
+	case result.DropIn == "":
+		return errFeatureChangeFailed, textNotSaved
+	case enabled && incomplete:
+		return errFeatureActivationIncomplete, textEnableActivation
+	case enabled && result.RefreshError != "":
+		return errFeatureChangeFailed, textEnableRefresh
+	case enabled && limit != nil && errors.Is(err, context.DeadlineExceeded):
+		return errFeatureChangeFailed, textInstallTimeLimit
+	case enabled:
+		return errFeatureChangeFailed, textInstallFailed
+	case incomplete:
+		return errFeatureActivationIncomplete, textDisableActivate
+	case result.RefreshError != "":
+		return errFeatureChangeFailed, textDisableRefresh
+	case result.Unmerged:
+		return errFeatureChangeFailed, textRemoveFailed
+	}
+	return errFeatureChangeFailed, textUnmergeFailed
 }

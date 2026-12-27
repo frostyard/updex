@@ -1455,31 +1455,34 @@ which supersedes [ADR-0007](../adr/0007-daemon-stages-never-activates.md).
 ### Varlink service
 
 `updex-varlink.socket` listens on `/run/frostyard/org.frostyard.Updex`
-([ADR-0025](../adr/0025-serve-extension-updates-over-varlink.md); the contract
+([ADR-0025](../adr/0025-serve-extension-updates-over-varlink.md),
+[ADR-0026](../adr/0026-enable-and-disable-features-over-varlink.md); the contract
 is the [Varlink interface spec](../specs/varlink-interface.md)). For each
 connection systemd starts `updex-varlink@.service`, which runs the hidden
 command `updex varlink-server`:
 
 1. `activatedConnection` (`cmd/updex/varlink.go`) takes descriptor 3, moves it
    to one with close-on-exec and unsets the `LISTEN_*` variables, so the
-   commands of an update never get the connection. Their output goes to the
+   commands of an operation never get the connection. Their output goes to the
    journal, because the unit's standard output is not the socket.
 2. `varlinkservice.Service.Serve` reads one JSON message at a time, with a limit
    of 30 seconds for each message and each reply.
-   `UpdateFeatures` first calls `permit`: `identifyPeer` reads `SO_PEERCRED`
-   and `SO_PEERPIDFD`, and `askPolkit` calls `CheckAuthorization` on the system
-   bus. `watchHangup` cancels the open question when the client leaves,
-   and `hungUp` asks the socket again just before the update starts.
-3. The update is `Client.UpdateFeatures` with only
-   `FailUncheckedRefresh` set, under the normal
-   [operation lock](#operation-lock). Its context ends after 5 minutes. That
-   stops the requests to the sources and the commands that check an image, so
+   Each method checks its parameters and hands an `operation` to `perform`: the
+   polkit action and the work. `perform` calls `permit`: `identifyPeer` reads
+   `SO_PEERCRED` and `SO_PEERPIDFD`, and `askPolkit` calls `CheckAuthorization`
+   on the system bus. `watchHangup` cancels the open question when the client
+   leaves, and `hungUp` asks the socket again just before the work starts.
+3. The work is `Client.UpdateFeatures` with only
+   `FailUncheckedRefresh` set, or `Client.EnableFeature` or
+   `Client.DisableFeature` with only `Now` and `Force` from the call, under the
+   normal [operation lock](#operation-lock). Its context ends after 5 minutes.
+   That stops the requests to the sources and the commands that check an image, so
    a refresh that needs such a check is then left out. The SDK moves links and
    refreshes without the context, so those run to their end. The error is
-   mapped to a Varlink error, and the results go with it, with the fixed texts
-   of `internal/varlinkservice/texts.go` in place of SDK errors. `redact` and
-   `NewReporter` there remove the source URLs from what the service writes to
-   the journal.
+   mapped to a Varlink error (`failure` and `changeFailure`), and the results go
+   with it, with the fixed texts of `internal/varlinkservice/texts.go` in place
+   of SDK errors. `redact` and `NewReporter` there remove the source URLs from
+   what the service writes to the journal.
 
 `RuntimeMaxSec=30min` in the unit is the last resort against a command that
 hangs. At each stop the process gets a SIGTERM and `Serve` ends the connection

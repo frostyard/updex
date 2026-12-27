@@ -361,6 +361,8 @@ func (c *Client) CatalogAdd(ctx context.Context, name string, opts CatalogAddOpt
 		rollbackErr := rollback()
 		if enableResult != nil && enableResult.RefreshError != "" {
 			enableResult.NextActionMessage = catalogRefreshFailureAdvice(name, result, existedBefore, err, rollbackErr, unsnapshotted)
+			// A reboot does not finish an add that was rolled back.
+			enableResult.RebootRequired = false
 		}
 		return result, errors.Join(err, rollbackErr)
 	}

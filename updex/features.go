@@ -194,13 +194,44 @@ func lookupFeature(features []*config.Feature, name, action string) (*config.Fea
 	for _, f := range features {
 		if f.Name == name {
 			if f.Masked {
-				return nil, fmt.Errorf("feature '%s' is masked and cannot be %s", name, action)
+				return nil, refuse(ErrFeatureMasked, "feature '%s' is masked and cannot be %s", name, action)
 			}
 			return f, nil
 		}
 	}
 
-	return nil, fmt.Errorf("feature '%s' not found", name)
+	return nil, refuse(ErrFeatureNotFound, "feature '%s' not found", name)
+}
+
+// The reasons why EnableFeature and DisableFeature refuse to act. Nothing was
+// changed then. Callers can test for them with errors.Is; the error text names
+// the feature or the extensions.
+var (
+	// ErrFeatureNotFound reports that the domain has no feature of that name.
+	ErrFeatureNotFound = errors.New("feature not found")
+	// ErrFeatureMasked reports that the feature is masked.
+	ErrFeatureMasked = errors.New("feature is masked")
+	// ErrExtensionsActive reports that DisableFeature with Now would remove
+	// an extension that is merged, or whose merge state is unknown, and that
+	// Force is not set.
+	ErrExtensionsActive = errors.New("extensions are active")
+	// ErrRefreshBlocked reports that DisableFeature with Now could not run the
+	// refresh that has to follow its unmerge: it would activate an extension
+	// that the running image cannot run or that could not be checked.
+	ErrRefreshBlocked = errors.New("the refresh is not safe")
+)
+
+// refusal is an error with its own text that errors.Is finds as reason.
+type refusal struct {
+	text   string
+	reason error
+}
+
+func (e *refusal) Error() string { return e.text }
+func (e *refusal) Unwrap() error { return e.reason }
+
+func refuse(reason error, format string, args ...any) error {
+	return &refusal{text: fmt.Sprintf(format, args...), reason: reason}
 }
 
 // selectFeatures validates the feature names an operation is limited to
@@ -402,7 +433,14 @@ func (c *Client) enableFeature(ctx context.Context, name string, opts EnableFeat
 				installs := c.installTransfers(ctx, name, featureTransfers, installFeatureOptions{Domain: transfers})
 				for _, in := range installs {
 					if in.err != nil && !in.notLinked {
+						// The images that did arrive stay staged: report them.
+						for _, in := range installs {
+							if in.outcome.Downloaded {
+								result.DownloadedFiles = append(result.DownloadedFiles, fmt.Sprintf("%s@%s", in.transfer.Component, in.outcome.Version))
+							}
+						}
 						err := fmt.Errorf("failed to download %s: %w", in.transfer.Component, in.err)
+						result.ErrorClass = string(classifyError(in.err))
 						result.Error = err.Error()
 						c.warn("%s", result.Error)
 						return result, err
@@ -428,8 +466,10 @@ func (c *Client) enableFeature(ctx context.Context, name string, opts EnableFeat
 						c.msg("%s: %s; nothing was downloaded or linked", in.transfer.Component, in.heldMessage())
 					case in.outcome.Downloaded:
 						result.DownloadedFiles = append(result.DownloadedFiles, fmt.Sprintf("%s@%s", in.transfer.Component, in.outcome.Version))
+						result.RebootRequired = true // until the refresh below succeeds
 						c.msg("Downloaded %s version %s", in.transfer.Component, in.outcome.Version)
 					case in.outcome.Relinked:
+						result.RebootRequired = true // until the refresh below succeeds
 						c.msg("Linked staged version %s for %s", in.outcome.Version, in.transfer.Component)
 					default:
 						c.msg("Version %s already installed and current for %s", in.outcome.Version, in.transfer.Component)
@@ -450,6 +490,7 @@ func (c *Client) enableFeature(ctx context.Context, name string, opts EnableFeat
 				c.warnPendingActivations(result.PendingActivations, opts.DryRun)
 				if blocker := c.refreshGateFor(ctx, featureTransfers, pendingLinks, &runningImage{}); blocker != nil {
 					result.RefreshSkipped = blocker.skipped()
+					result.RebootRequired = !opts.DryRun
 					c.warn("%s", result.RefreshSkipped)
 				} else if !opts.DryRun {
 					// Refresh if we downloaded (unless --no-refresh or --dry-run)
@@ -469,6 +510,7 @@ func (c *Client) enableFeature(ctx context.Context, name string, opts EnableFeat
 						c.warn("%s", err)
 						result.RefreshError = err.Error()
 						result.Error = err.Error()
+						result.RebootRequired = true
 						if errors.Is(err, sysext.ErrActivationIncomplete) {
 							result.NextActionMessage = fmt.Sprintf("Feature '%s' enabled and %d extension(s) downloaded and merged, but activation did not finish (the sysext accounts may be missing); reboot to finish it", name, len(result.DownloadedFiles))
 						} else {
@@ -476,6 +518,7 @@ func (c *Client) enableFeature(ctx context.Context, name string, opts EnableFeat
 						}
 						return result, err
 					}
+					result.RebootRequired = false
 				}
 			}
 		}
@@ -615,7 +658,7 @@ func (c *Client) disableFeature(ctx context.Context, name string, opts DisableFe
 			}
 			result.Error = errMsg
 			c.warn("%s", errMsg)
-			return result, errors.New(errMsg)
+			return result, refuse(ErrExtensionsActive, "%s", errMsg)
 		}
 
 		if len(mergedExtensions) > 0 && opts.Force {
@@ -643,7 +686,7 @@ func (c *Client) disableFeature(ctx context.Context, name string, opts DisableFe
 			result.Error = errMsg
 			result.NextActionMessage = fmt.Sprintf("Run 'updex features disable %s' without --now and reboot: the refresh after an unmerge would activate a sysext the running image cannot run.", name)
 			c.warn("%s", errMsg)
-			return result, errors.New(errMsg)
+			return result, refuse(ErrRefreshBlocked, "%s", errMsg)
 		}
 	}
 
@@ -672,12 +715,16 @@ func (c *Client) disableFeature(ctx context.Context, name string, opts DisableFe
 		if opts.Now && !opts.DryRun {
 			c.msg("Unmerging extensions")
 			if err := c.runner.Unmerge(); err != nil {
+				// Some extensions may be unmerged now. All of them are still
+				// linked, so a reboot merges them again.
+				result.RebootRequired = true
 				err = fmt.Errorf("failed to unmerge: %w", err)
 				result.Error = err.Error()
 				c.warn("%s", result.Error)
 				return result, err
 			}
 			result.Unmerged = true
+			result.RebootRequired = true // until the refresh below succeeds
 		} else if opts.Now && opts.DryRun {
 			c.msg("Would unmerge extensions")
 			result.PendingActivations = pending
@@ -700,6 +747,7 @@ func (c *Client) disableFeature(ctx context.Context, name string, opts DisableFe
 				// Remove all versions
 				removed, err := sysext.RemoveAllVersionsAt(t, c.paths.sysextLinkDir)
 				if err != nil {
+					result.RemovedFiles = append(allRemoved, removed...)
 					err = fmt.Errorf("failed to remove files for %s: %w", t.Component, err)
 					result.Error = err.Error()
 					c.warn("%s", result.Error)
@@ -738,6 +786,7 @@ func (c *Client) disableFeature(ctx context.Context, name string, opts DisableFe
 				}
 				return result, err
 			}
+			result.RebootRequired = false
 		}
 	}
 
@@ -753,6 +802,7 @@ func (c *Client) disableFeature(ctx context.Context, name string, opts DisableFe
 	} else if nothingToRemove {
 		result.NextActionMessage = fmt.Sprintf("Feature '%s' disabled. No extension files were removed.", name)
 	} else if willRemoveFiles && opts.Force {
+		result.RebootRequired = true
 		result.NextActionMessage = fmt.Sprintf("Feature '%s' disabled and files removed. Reboot required for changes to take effect.", name)
 	} else if willRemoveFiles {
 		result.NextActionMessage = fmt.Sprintf("Feature '%s' disabled and %d extension file(s) removed.", name, len(result.RemovedFiles))

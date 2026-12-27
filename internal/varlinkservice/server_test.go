@@ -68,7 +68,7 @@ type testClient struct {
 	log  *bytes.Buffer
 }
 
-// serve starts s on a new connection. An update that the test does not expect
+// serve starts s on a new connection. An operation that the test does not expect
 // fails it. The caller is user 1000 unless the test identifies another one.
 func serve(t *testing.T, ctx context.Context, s *Service) *testClient {
 	t.Helper()
@@ -82,6 +82,18 @@ func serve(t *testing.T, ctx context.Context, s *Service) *testClient {
 		s.Update = func(context.Context) ([]updex.UpdateFeaturesResult, error) {
 			t.Error("the update ran")
 			return nil, nil
+		}
+	}
+	if s.Enable == nil {
+		s.Enable = func(_ context.Context, feature string, _ updex.EnableFeatureOptions) (*updex.FeatureActionResult, error) {
+			t.Errorf("%s was enabled", feature)
+			return &updex.FeatureActionResult{}, nil
+		}
+	}
+	if s.Disable == nil {
+		s.Disable = func(_ context.Context, feature string, _ updex.DisableFeatureOptions) (*updex.FeatureActionResult, error) {
+			t.Errorf("%s was disabled", feature)
+			return &updex.FeatureActionResult{}, nil
 		}
 	}
 	go func() {
@@ -127,15 +139,15 @@ func (c *testClient) wait() error {
 	}
 }
 
-func allow(context.Context, *peer, bool) error { return nil }
+func allow(context.Context, *peer, string, bool) error { return nil }
 
 func TestUpdateIsRefusedWithoutPermission(t *testing.T) {
-	answer := func(err error) func(context.Context, *peer, bool) error {
-		return func(context.Context, *peer, bool) error { return err }
+	answer := func(err error) func(context.Context, *peer, string, bool) error {
+		return func(context.Context, *peer, string, bool) error { return err }
 	}
 	tests := []struct {
 		name      string
-		authorize func(context.Context, *peer, bool) error
+		authorize func(context.Context, *peer, string, bool) error
 		identify  func(*net.UnixConn) (*peer, error)
 		want      string
 	}{
@@ -170,7 +182,7 @@ func TestUpdateIsRefusedWithoutPermission(t *testing.T) {
 func TestRootIsNotAsked(t *testing.T) {
 	c := serve(t, t.Context(), &Service{
 		identify: func(*net.UnixConn) (*peer, error) { return &peer{pidfd: -1, uid: 0}, nil },
-		authorize: func(context.Context, *peer, bool) error {
+		authorize: func(context.Context, *peer, string, bool) error {
 			t.Error("polkit was asked about root")
 			return errDenied
 		},
@@ -192,7 +204,7 @@ func TestInteractionIsOffUnlessTheCallAllowsIt(t *testing.T) {
 	} {
 		t.Run(parameters, func(t *testing.T) {
 			got := make(chan bool, 1)
-			c := serve(t, t.Context(), &Service{authorize: func(_ context.Context, _ *peer, interactive bool) error {
+			c := serve(t, t.Context(), &Service{authorize: func(_ context.Context, _ *peer, _ string, interactive bool) error {
 				got <- interactive
 				return errDenied
 			}})
@@ -462,7 +474,7 @@ func TestClientLeavesTogetherWithThePermission(t *testing.T) {
 	for range 200 {
 		var c *testClient
 		ready := make(chan struct{})
-		c = serve(t, t.Context(), &Service{authorize: func(context.Context, *peer, bool) error {
+		c = serve(t, t.Context(), &Service{authorize: func(context.Context, *peer, string, bool) error {
 			<-ready
 			_ = c.conn.Close()
 			return nil
@@ -480,7 +492,7 @@ func TestClientLeavesTogetherWithThePermission(t *testing.T) {
 
 func TestClientLeavesWhileThePasswordQuestionIsOpen(t *testing.T) {
 	asked, cancelled := make(chan struct{}), make(chan struct{})
-	c := serve(t, t.Context(), &Service{authorize: func(ctx context.Context, _ *peer, _ bool) error {
+	c := serve(t, t.Context(), &Service{authorize: func(ctx context.Context, _ *peer, _ string, _ bool) error {
 		close(asked)
 		select {
 		case <-ctx.Done():
@@ -506,7 +518,7 @@ func TestClientLeavesWhileThePasswordQuestionIsOpen(t *testing.T) {
 // A person can answer in the same moment in which the client goes away.
 func TestClientLeavesBeforeTheAnswerArrives(t *testing.T) {
 	asked, answer := make(chan struct{}), make(chan struct{})
-	c := serve(t, t.Context(), &Service{authorize: func(ctx context.Context, _ *peer, _ bool) error {
+	c := serve(t, t.Context(), &Service{authorize: func(ctx context.Context, _ *peer, _ string, _ bool) error {
 		close(asked)
 		<-ctx.Done()
 		<-answer
@@ -552,7 +564,7 @@ func TestStartedUpdateFinishesWithoutTheClient(t *testing.T) {
 // A client may end its sending side and still wait for the reply.
 func TestClientThatOnlyStopsSendingGetsTheReply(t *testing.T) {
 	c := serve(t, t.Context(), &Service{
-		authorize: func(ctx context.Context, _ *peer, _ bool) error {
+		authorize: func(ctx context.Context, _ *peer, _ string, _ bool) error {
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
@@ -573,7 +585,7 @@ func TestClientThatOnlyStopsSendingGetsTheReply(t *testing.T) {
 
 func TestTheTimeLimitStartsAfterPermission(t *testing.T) {
 	c := serve(t, t.Context(), &Service{
-		authorize: func(ctx context.Context, _ *peer, _ bool) error {
+		authorize: func(ctx context.Context, _ *peer, _ string, _ bool) error {
 			if deadline, ok := ctx.Deadline(); ok {
 				t.Errorf("the password question has a time limit: %v", deadline)
 			}
@@ -602,7 +614,7 @@ func TestStopEndsAnIdleServiceAndAnOpenQuestion(t *testing.T) {
 	})
 	t.Run("question open", func(t *testing.T) {
 		ctx, stop := context.WithCancel(t.Context())
-		c := serve(t, ctx, &Service{authorize: func(ctx context.Context, _ *peer, _ bool) error {
+		c := serve(t, ctx, &Service{authorize: func(ctx context.Context, _ *peer, _ string, _ bool) error {
 			stop()
 			<-ctx.Done()
 			return ctx.Err()
@@ -640,7 +652,14 @@ func TestInvalidCalls(t *testing.T) {
 		{"unknown option", `{"method":"org.frostyard.Updex.UpdateFeatures","parameters":{"dryRun":true}}`, "org.varlink.service.InvalidParameter", `{"parameter":"dryRun"}`},
 		{"wrong type", `{"method":"org.frostyard.Updex.UpdateFeatures","parameters":{"allowInteractiveAuthentication":"yes"}}`, "org.varlink.service.InvalidParameter", `{"parameter":"allowInteractiveAuthentication"}`},
 		{"parameters are no object", `{"method":"org.frostyard.Updex.UpdateFeatures","parameters":[1]}`, "org.varlink.service.InvalidParameter", `{"parameter":"parameters"}`},
-		{"unknown method", `{"method":"org.frostyard.Updex.EnableFeature"}`, "org.varlink.service.MethodNotFound", `{"method":"org.frostyard.Updex.EnableFeature"}`},
+		{"unknown method", `{"method":"org.frostyard.Updex.RollbackFeature"}`, "org.varlink.service.MethodNotFound", `{"method":"org.frostyard.Updex.RollbackFeature"}`},
+		{"no feature to enable", `{"method":"org.frostyard.Updex.EnableFeature"}`, "org.varlink.service.InvalidParameter", `{"parameter":"feature"}`},
+		{"no feature to disable", `{"method":"org.frostyard.Updex.DisableFeature","parameters":{"feature":null}}`, "org.varlink.service.InvalidParameter", `{"parameter":"feature"}`},
+		{"feature is a path", `{"method":"org.frostyard.Updex.EnableFeature","parameters":{"feature":"../docker"}}`, "org.varlink.service.InvalidParameter", `{"parameter":"feature"}`},
+		{"feature adds a line to the journal", `{"method":"org.frostyard.Updex.DisableFeature","parameters":{"feature":"docker\nx"}}`, "org.varlink.service.InvalidParameter", `{"parameter":"feature"}`},
+		{"enable has no force", `{"method":"org.frostyard.Updex.EnableFeature","parameters":{"feature":"docker","force":true}}`, "org.varlink.service.InvalidParameter", `{"parameter":"force"}`},
+		{"no choice of the component", `{"method":"org.frostyard.Updex.DisableFeature","parameters":{"feature":"docker","component":"x"}}`, "org.varlink.service.InvalidParameter", `{"parameter":"component"}`},
+		{"now is no bool", `{"method":"org.frostyard.Updex.DisableFeature","parameters":{"feature":"docker","now":"yes"}}`, "org.varlink.service.InvalidParameter", `{"parameter":"now"}`},
 		{"unknown interface", `{"method":"org.example.Foo.Bar"}`, "org.varlink.service.InterfaceNotFound", `{"interface":"org.example.Foo"}`},
 		{"no method", `{}`, "org.varlink.service.InterfaceNotFound", `{"interface":""}`},
 		{"description of an unknown interface", `{"method":"org.varlink.service.GetInterfaceDescription","parameters":{"interface":"org.example.Foo"}}`, "org.varlink.service.InterfaceNotFound", `{"interface":"org.example.Foo"}`},
@@ -649,7 +668,7 @@ func TestInvalidCalls(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			c := serve(t, t.Context(), &Service{authorize: func(context.Context, *peer, bool) error {
+			c := serve(t, t.Context(), &Service{authorize: func(context.Context, *peer, string, bool) error {
 				t.Error("polkit was asked")
 				return errDenied
 			}})

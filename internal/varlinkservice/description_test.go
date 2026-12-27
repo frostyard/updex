@@ -34,6 +34,8 @@ func TestDescriptionMatchesTheResults(t *testing.T) {
 		reflect.TypeFor[updex.UpdateResult]():         "ComponentUpdate",
 		reflect.TypeFor[updex.InactiveTransfer]():     "InactiveTransfer",
 		reflect.TypeFor[updex.PendingActivation]():    "PendingActivation",
+		reflect.TypeFor[updex.FeatureActionResult]():  "FeatureChange",
+		reflect.TypeFor[updex.KeptTransfer]():         "KeptTransfer",
 	}
 	want := map[string]map[string]string{}
 	for goType, name := range names {
@@ -72,7 +74,7 @@ func varlinkType(t *testing.T, names map[reflect.Type]string, goType reflect.Typ
 	return ""
 }
 
-func TestDescriptionHasOneMethodAndEveryError(t *testing.T) {
+func TestDescriptionHasEveryMethodAndError(t *testing.T) {
 	var methods, errs []string
 	for line := range strings.Lines(updexDescription) {
 		keyword, rest, _ := strings.Cut(line, " ")
@@ -84,10 +86,10 @@ func TestDescriptionHasOneMethodAndEveryError(t *testing.T) {
 			errs = append(errs, interfaceName+"."+strings.TrimSpace(name))
 		}
 	}
-	if want := []string{"UpdateFeatures"}; !reflect.DeepEqual(methods, want) {
+	if want := []string{"UpdateFeatures", "EnableFeature", "DisableFeature"}; !reflect.DeepEqual(methods, want) {
 		t.Errorf("methods = %v, want %v", methods, want)
 	}
-	if want := []string{errActivationIncomplete, errUpdateFailed, errOperationInProgress}; !reflect.DeepEqual(errs, want) {
+	if want := []string{errActivationIncomplete, errUpdateFailed, errExtensionsActive, errFeatureActivationIncomplete, errFeatureChangeFailed, errOperationInProgress}; !reflect.DeepEqual(errs, want) {
 		t.Errorf("errors = %v, want %v", errs, want)
 	}
 }

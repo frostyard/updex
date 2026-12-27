@@ -16,4 +16,16 @@
       <allow_active>auth_admin_keep</allow_active>
     </defaults>
   </action>
+
+  <!-- EnableFeature and DisableFeature. A separate action, so that an
+       administrator can allow updates without this. -->
+  <action id="org.frostyard.Updex.change-features">
+    <description>Enable or disable system features</description>
+    <message>Authentication is required to enable or disable a system feature</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+  </action>
 </policyconfig>

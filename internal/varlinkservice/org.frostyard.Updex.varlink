@@ -1,8 +1,9 @@
-# Updates the enabled systemd-sysext extensions of this system. The service
-# runs as root and asks polkit before it does anything.
+# Updates the enabled systemd-sysext extensions of this system, and enables and
+# disables the features they belong to. The service runs as root and asks polkit
+# before it does anything. Updating and changing features are two polkit actions.
 interface org.frostyard.Updex
 
-# A transfer that was not updated because it is not active.
+# A transfer that was not updated or installed because it is not active.
 type InactiveTransfer (
   component: string,
   # Required features that are not enabled.
@@ -11,7 +12,7 @@ type InactiveTransfer (
   needs_one_of: ?[]string
 )
 
-# An extension outside this update whose pending change the refresh applies too.
+# An extension outside this operation whose pending change the refresh applies too.
 type PendingActivation (
   component: string,
   # Empty when the extension is not merged now.
@@ -57,6 +58,50 @@ type FeatureUpdate (
   refresh_skipped: ?string
 )
 
+# A transfer that was not removed, because another enabled feature uses it.
+type KeptTransfer (
+  component: string,
+  active_through: []string
+)
+
+# What enabling or disabling a feature did.
+type FeatureChange (
+  feature: string,
+  # "enable" or "disable".
+  action: string,
+  # The operation ended without an error. An extension can still wait: see
+  # not_linked, inactive, refresh_skipped and reboot_required.
+  success: bool,
+  # The file in which the new setting is saved. Without it, nothing was changed.
+  drop_in: ?string,
+  # A fixed text for the cause of a failed installation. The system log has the
+  # details.
+  error: ?string,
+  # What the updex command advises. A text for people.
+  next_action_message: ?string,
+  # The files that were removed.
+  removed_files: ?[]string,
+  # The images that were downloaded, as component@version.
+  downloaded_files: ?[]string,
+  # Never set here: this interface has no dry run.
+  dry_run: ?bool,
+  # All extensions of the system were unmerged for the removal. The refresh
+  # merges the remaining ones again.
+  unmerged: ?bool,
+  # Images that wait for a newer base image and are not linked. Not an error.
+  not_linked: ?[]string,
+  inactive: ?[]InactiveTransfer,
+  kept: ?[]KeptTransfer,
+  # Set when only the refresh failed. A fixed text.
+  refresh_error: ?string,
+  pending_activations: ?[]PendingActivation,
+  # Why the refresh was left out. Not an error: the extensions are linked, and a
+  # restart activates them.
+  refresh_skipped: ?string,
+  # The system must restart before everything that was done takes effect.
+  reboot_required: ?bool
+)
+
 # Downloads and installs the newest version of every enabled feature and
 # refreshes the merged extensions, as "updex features update" does. A reply
 # without an error does not always mean that the new versions run now: the
@@ -73,6 +118,38 @@ method UpdateFeatures(
   allowInteractiveAuthentication: ?bool
 ) -> (features: []FeatureUpdate)
 
+# Enables a feature, as "updex features enable" does. The rules of
+# UpdateFeatures apply here too: one reply at the end, no download after 5
+# minutes, and a connection that ends without a reply means that the result is
+# unknown. The current setting then tells only whether the feature is enabled,
+# not whether its extensions are installed.
+#
+# Also returns org.varlink.service.PermissionDenied and
+# io.systemd.InteractiveAuthenticationRequired.
+method EnableFeature(
+  feature: string,
+  # Also downloads the extensions and refreshes the merged ones, in the same
+  # call and with the same permission. Defaults to false: the next update
+  # downloads them.
+  now: ?bool,
+  # Lets polkit ask the user to authenticate. Defaults to false.
+  allowInteractiveAuthentication: ?bool
+) -> (result: FeatureChange)
+
+# Disables a feature, as "updex features disable" does. The rules of
+# EnableFeature apply here too.
+method DisableFeature(
+  feature: string,
+  # Also removes the extensions, in the same call and with the same permission.
+  # Defaults to false: they stay installed and merged.
+  now: ?bool,
+  # Lets now remove extensions that are active. The system must then restart.
+  # Defaults to false: the reply is the error ExtensionsActive.
+  force: ?bool,
+  # Lets polkit ask the user to authenticate. Defaults to false.
+  allowInteractiveAuthentication: ?bool
+) -> (result: FeatureChange)
+
 # The refresh merged the extensions, but their activation did not finish. No
 # component in features has an error. A restart may help.
 error ActivationIncomplete (
@@ -85,6 +162,25 @@ error ActivationIncomplete (
 # when the update failed before it reached one or when nothing is enabled.
 error UpdateFailed (
   features: []FeatureUpdate,
+  message: string
+)
+
+# DisableFeature with now, but without force, would remove an extension that is
+# active or may be. Nothing was changed.
+error ExtensionsActive ()
+
+# The setting is saved and the extensions were merged, but their activation did
+# not finish. A restart may help.
+error FeatureActivationIncomplete (
+  result: FeatureChange,
+  message: string
+)
+
+# The feature was not enabled or disabled, or not everything that was asked for
+# is done. result says what was done: without drop_in, nothing was changed.
+# message is a fixed text for people, and the system log has the details.
+error FeatureChangeFailed (
+  result: FeatureChange,
   message: string
 )
 
