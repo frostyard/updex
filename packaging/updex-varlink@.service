@@ -8,6 +8,8 @@
 [Unit]
 Description=Extension Update Service (Varlink)
 Documentation=https://github.com/frostyard/updex/blob/main/docs/specs/varlink-interface.md
+# Unload finished connection instances even on failure; systemd still logs failures.
+CollectMode=inactive-or-failed
 
 [Service]
 ExecStart=-/usr/bin/updex varlink-server

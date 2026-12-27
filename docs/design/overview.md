@@ -1486,6 +1486,9 @@ without a reply. The process exits when the running command has ended. If the
 command does not end, systemd kills both after the stop timeout. With
 `KillMode=mixed` the command does not get the SIGTERM. Otherwise it could end
 before the process knows of the stop, and the client would get a reply.
+`CollectMode=inactive-or-failed` lets systemd unload unreferenced connection
+instances even on failure. The failure remains in the journal, not in the list
+of failed units after unloading.
 
 The units and the policy are files in `packaging/`. They do not come from
 `updex units`, and `updex daemon` does not touch them.

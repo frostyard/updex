@@ -46,6 +46,16 @@ func TestVarlinkServiceSharesTheHostMountNamespace(t *testing.T) {
 	}
 }
 
+// A failed connection instance must not stay loaded until reset-failed.
+func TestVarlinkServiceCollectsFailedInstances(t *testing.T) {
+	collectMode := slices.DeleteFunc(unitSection(t, "updex-varlink@.service", "Unit"), func(line string) bool {
+		return !strings.HasPrefix(line, "CollectMode=")
+	})
+	if want := []string{"CollectMode=inactive-or-failed"}; !slices.Equal(collectMode, want) {
+		t.Errorf("[Unit] collection mode = %q, want exactly %q", collectMode, want)
+	}
+}
+
 func TestVarlinkSocket(t *testing.T) {
 	want := []string{
 		"ListenStream=/run/frostyard/org.frostyard.Updex",

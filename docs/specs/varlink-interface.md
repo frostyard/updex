@@ -113,8 +113,12 @@ without the URLs, because they can contain passwords.
 - A new optional field in a result type is a compatible change. Clients MUST
   ignore fields they do not know.
 
-The log is `journalctl -u 'updex-varlink@*'`. To turn the service off, run
-`sudo systemctl mask --now updex-varlink.socket`.
+Use `journalctl -u 'updex-varlink@*'` to diagnose failures, including runtime
+timeouts. systemd unloads unreferenced connection instances even if they
+failed (`CollectMode=inactive-or-failed`), so they do not linger in
+`systemctl --failed` and do not need `systemctl reset-failed`.
+
+To turn the service off, run `sudo systemctl mask --now updex-varlink.socket`.
 
 ## Derived artifacts
 
