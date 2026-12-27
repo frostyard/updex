@@ -250,11 +250,8 @@ connection go on.
 
 Installing or upgrading the deb on a running system also starts the socket, so
 it does not wait for the next boot. Its `postinst` (`packaging/deb/postinst`)
-does nothing without a running systemd, as in an image build or a chroot. It
 leaves a masked, disabled or already active socket alone, and a failed start
 does not fail the installation. A socket that was only stopped is started again.
-It does not start the socket when `policy-rc.d` forbids `start`. Removing the
-deb stops the socket (`packaging/deb/prerm`, with `deb-systemd-invoke stop`).
 The rpm and apk packages have no script: there the socket starts at the next
 boot or with `systemctl start updex-varlink.socket`.
 
