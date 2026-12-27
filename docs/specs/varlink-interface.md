@@ -1,17 +1,18 @@
 # Spec: Varlink interface `org.frostyard.Updex`
 
 This contract governs how a program without root asks the system to update its
-enabled extensions. Consumers are desktop programs such as ChairLift, and
-people who use `varlinkctl`
-([ADR-0025](../adr/0025-serve-extension-updates-over-varlink.md)).
+enabled extensions, and to enable or disable a feature. Consumers are desktop
+programs such as ChairLift, and people who use `varlinkctl`
+([ADR-0025](../adr/0025-serve-extension-updates-over-varlink.md),
+[ADR-0026](../adr/0026-enable-and-disable-features-over-varlink.md)).
 
 ## Requirements
 
 | Requirement | Without it |
 | --- | --- |
 | systemd 262 or later | The socket does not start. The rest of updex works. |
-| Linux 6.5 or later, for `SO_PEERPIDFD` | Only root can update. Every other caller gets `PermissionDenied`. |
-| polkit that accepts a `pidfd` subject: 124 or later | The same: only root can update. |
+| Linux 6.5 or later, for `SO_PEERPIDFD` | Only root can use the methods. Every other caller gets `PermissionDenied`. |
+| polkit that accepts a `pidfd` subject: 124 or later | The same: only root can use the methods. |
 
 ## Interface
 
@@ -20,12 +21,16 @@ people who use `varlinkctl`
 | Socket | `/run/frostyard/org.frostyard.Updex`, mode 0666 |
 | Registry link | `/run/varlink/registry/org.frostyard.Updex` |
 | Units | `updex-varlink.socket`, `updex-varlink@.service` (one process per connection) |
-| polkit action | `org.frostyard.Updex.update-features` |
+| polkit action of `UpdateFeatures` | `org.frostyard.Updex.update-features` |
+| polkit action of `EnableFeature` and `DisableFeature` | `org.frostyard.Updex.change-features` |
 
 ```bash
 varlinkctl introspect /run/frostyard/org.frostyard.Updex
 varlinkctl call --timeout=infinity /run/frostyard/org.frostyard.Updex \
   org.frostyard.Updex.UpdateFeatures '{"allowInteractiveAuthentication":true}'
+varlinkctl call --timeout=infinity /run/frostyard/org.frostyard.Updex \
+  org.frostyard.Updex.EnableFeature \
+  '{"feature":"docker","now":true,"allowInteractiveAuthentication":true}'
 ```
 
 The full description, with every type, is
@@ -57,16 +62,58 @@ A reply without an error does not always mean that the new versions run now:
 - `needs_image`, `not_linked` and `held_by_rollback` mark a component that keeps
   its old version.
 
+### `EnableFeature` and `DisableFeature`
+
+| Parameter | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `feature` | string | yes | The name of the feature. |
+| `now` | bool | no | Also download and activate the extensions, or remove them, as `--now` does. Default: false. |
+| `force` | bool | no | Only `DisableFeature`: remove extensions with `now` also when they are active, as `--force` does. Default: false. |
+| `allowInteractiveAuthentication` | bool | no | polkit may ask the user to authenticate. Default: false. |
+
+The methods run the same code as `updex features enable` and `updex features
+disable`, under the same lock. A call is one operation with one polkit question,
+also with `now`.
+
+The reply is `steps`: what the call did and what failed, and nothing else. A
+field that is absent means that the step was not done, or that it failed.
+
+| Field | Step |
+| --- | --- |
+| `drop_in` | The setting was saved in this file. |
+| `downloaded_files` | These images were downloaded, as `component@version`. That alone does not mean that they are linked. |
+| `linked` | The link of these components was set. A link that was right already is not in it. When `install` failed, the reply says nothing about links. |
+| `unmerged` | Every extension of the system was unmerged for the removal. |
+| `removed_files` | `DisableFeature` removed these links and images. |
+| `refreshed` | The refresh at the end ran and returned no error. |
+| `failed` | The steps that failed: `save`, `install`, `unmerge`, `unlink` (remove a link), `remove` (remove an image) or `refresh`. Only in an error. |
+
+The reply does not say:
+
+- which extensions are merged. A refresh can succeed and leave out an extension
+  that does not fit the running system;
+- whether the saved setting is in effect. Another drop-in that sorts after
+  `00-updex.conf` can override it;
+- whether a restart is needed;
+- why a step was left out. With `now`, that is not an error when an extension
+  needs a newer base image, waits for another feature or is held by a rollback,
+  or when another enabled feature still uses it. The journal has the reason;
+- which old images the cleanup after an installation removed.
+
+Without `now`, both methods only save the setting.
+
 ### Errors
 
 | Error | Parameters | Meaning |
 | --- | --- | --- |
-| `org.frostyard.Updex.ActivationIncomplete` | `features`, `message` | The refresh merged the extensions, but `systemd-sysusers` failed, so accounts can be missing. No component in `features` has an `error`. A restart may help; the journal has the cause. |
+| `org.frostyard.Updex.ActivationIncomplete` | `features`, `message` | The activation of the extensions did not finish, because `systemd-sysusers` failed. Accounts can be missing. No component in `features` has an `error`. A restart may help; the journal has the cause. |
 | `org.frostyard.Updex.UpdateFailed` | `features`, `message` | The update failed, or a component of it did, also when the activation did not finish either. Or the refresh was left out, because an extension that it may activate could not be checked. That is also so for an extension with a minimum image version when the running image has no numeric `IMAGE_VERSION`. `features` has the results so far, and can be empty. |
-| `org.frostyard.Updex.OperationInProgress` | none | Another updex operation holds the lock. No extension was changed. |
+| `org.frostyard.Updex.ExtensionsActive` | none | `DisableFeature` with `now` and without `force` would remove an extension that is active, or whose state could not be read. Nothing was changed. |
+| `org.frostyard.Updex.FeatureChangeFailed` | `steps`, `message` | A step failed: `steps.failed` names it, and the other fields say what was done. When `steps` is empty, the call was refused before the first step and nothing was changed, for example because the feature does not exist or is masked, the definitions could not be read, or the refresh after a removal would not be safe. |
+| `org.frostyard.Updex.OperationInProgress` | none | Another updex operation holds the lock, from the service or the command line. Nothing was changed. |
 | `org.varlink.service.PermissionDenied` | none | polkit said no, the user dismissed the question, the caller could not be identified, or polkit could not be asked. The journal has the reason. |
 | `io.systemd.InteractiveAuthenticationRequired` | none | The user has to authenticate, and the call did not allow the question or no authentication agent runs for the caller. |
-| `org.varlink.service.InvalidParameter` | `parameter` | The call has an unknown parameter or a wrong type. |
+| `org.varlink.service.InvalidParameter` | `parameter` | The call has an unknown parameter or a wrong type, or `feature` is missing or cannot be a name. |
 
 `message` is text for people. A client decides by the error name. The texts of a
 reply never contain the error of updex itself, because that can name paths and
@@ -75,37 +122,43 @@ without the URLs, because they can contain passwords.
 
 ## Rules
 
-- polkit MUST allow the update before updex reads from the network or writes
+- polkit MUST allow the operation before updex reads from the network or writes
   anything. Only a caller with user id 0 is not asked.
-- The action's defaults are `auth_admin`, and `auth_admin_keep` for an active
-  local session. The package MUST NOT ship a polkit rule.
-- There is one reply, when the update has ended. `more` has no effect, and a
+- Permission for one of the two actions MUST NOT allow the other.
+- The defaults of both actions are `auth_admin`, and `auth_admin_keep` for an
+  active local session. The package MUST NOT ship a polkit rule.
+- The methods and the command line share one lock, so only one operation runs at
+  a time.
+- There is one reply, when the operation has ended. `more` has no effect, and a
   `oneway` call gets no reply.
 - A client MUST NOT use a short time limit. `varlinkctl` stops after 45 seconds
   without `--timeout=infinity`.
 - When the client closes the connection while the password question is open, the
   question is cancelled and nothing is changed.
-- When the client closes the connection after the update has started, the update
-  finishes. The result is in the journal and in the
-  [last-run record](last-run-record.md).
+- When the client closes the connection after the operation has started, the
+  operation finishes. The result is in the journal, and that of an update also in
+  the [last-run record](last-run-record.md).
 - 5 minutes after the permission, a running download stops and no other one
   starts. A component that needs one has an `error`, and the reply is
   `UpdateFailed`. A link step or a refresh that has begun runs to its end, and
   the reply says how it ended: an update that needs more than 5 minutes only for
-  that is not a failure.
+  that is not a failure. 
 - After the 5 minutes, updex cannot read compressed images, because it starts no
   `dump.erofs`. If the refresh would activate one, the refresh is left out, the
   reply is `UpdateFailed` and `refresh_skipped` says why. The links stay.
+  `EnableFeature` then has no error and no `refreshed`. `DisableFeature` refuses
+  the removal.
 - systemd ends a service process, and the commands it runs, 30 minutes after
   its connection was made (`RuntimeMaxSec=`). This time includes the password
   question.
 - When systemd stops the service, for that or another reason, the client loses
   its connection and gets no reply. A client MUST treat that as an unknown
-  result.
+  result. The current setting of a feature does not tell whether its extensions
+  were installed or removed.
 - A client has 30 seconds to send a complete message, counted from the start of
   the connection or from the last reply, and 30 seconds to take a reply. Then
-  the service closes the connection. The password question and the update do not
-  count.
+  the service closes the connection. The password question and the operation
+  do not count.
 - A message longer than 64 KiB, or one that is not JSON, closes the connection.
 - The protocol does not use file descriptors.
 - A new optional field in a result type is a compatible change. Clients MUST
@@ -116,17 +169,23 @@ timeouts. systemd unloads unreferenced connection instances even if they
 failed (`CollectMode=inactive-or-failed`), so they do not linger in
 `systemctl --failed` and do not need `systemctl reset-failed`.
 
-To turn the service off, run `sudo systemctl mask --now updex-varlink.socket`.
+To refuse new connections, run `sudo systemctl mask --now updex-varlink.socket`.
+Masking the socket prevents new connections, but it does not stop the service
+instances that already serve an accepted connection. To end those too, run
+`sudo systemctl stop 'updex-varlink@*.service'` after it. The client of a stopped
+instance gets no reply, so its result is unknown, and a change that was running
+can be partly done.
 
 ## Derived artifacts
 
 | Artifact | Derivation |
 | --- | --- |
 | `internal/varlinkservice/org.frostyard.Updex.varlink` | The machine-readable form. `TestDescriptionMatchesTheResults` compares its types with the SDK result types. |
-| `packaging/org.frostyard.Updex.policy` | The polkit action, pinned by `updex/varlink_packaging_contract_test.go`. |
+| `packaging/org.frostyard.Updex.policy` | The polkit actions, pinned by `updex/varlink_packaging_contract_test.go`. |
 
 ## References
 
-- Rationale: [ADR-0025](../adr/0025-serve-extension-updates-over-varlink.md)
+- Rationale: [ADR-0025](../adr/0025-serve-extension-updates-over-varlink.md),
+  [ADR-0026](../adr/0026-enable-and-disable-features-over-varlink.md)
 - Context: [design overview](../design/overview.md#varlink-service),
   [packaging and maintainer guide](../design/packaging-and-maintainers.md#varlink-service)

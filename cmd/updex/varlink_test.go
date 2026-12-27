@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -108,10 +109,10 @@ func TestActivatedConnectionRefusesOtherStarts(t *testing.T) {
 	})
 }
 
-// TestVarlinkUpdateTakesTheOperationLock uses the real client and the real
+// TestVarlinkTakesTheOperationLock uses the real client and the real
 // operation lock. With the lock free, the update ends with the refresh that
 // merges the extensions.
-func TestVarlinkUpdateTakesTheOperationLock(t *testing.T) {
+func TestVarlinkTakesTheOperationLock(t *testing.T) {
 	runner := &sysext.MockRunner{}
 	oldRunner := sysextRunner
 	sysextRunner = runner
@@ -130,6 +131,12 @@ func TestVarlinkUpdateTakesTheOperationLock(t *testing.T) {
 	service := newVarlinkService("test")
 	if results, err := service.Update(t.Context()); !errors.Is(err, updex.ErrBusy) || len(results) != 0 {
 		t.Errorf("Update = %v, %v, want ErrBusy", results, err)
+	}
+	if _, err := service.Enable(t.Context(), "x", updex.EnableFeatureOptions{Now: true}); !errors.Is(err, updex.ErrBusy) {
+		t.Errorf("Enable = %v, want ErrBusy", err)
+	}
+	if _, err := service.Disable(t.Context(), "x", updex.DisableFeatureOptions{Now: true}); !errors.Is(err, updex.ErrBusy) {
+		t.Errorf("Disable = %v, want ErrBusy", err)
 	}
 	if runner.RefreshCalled {
 		t.Error("the refresh ran while another operation held the lock")
@@ -275,5 +282,42 @@ func TestVarlinkUpdateNeedsADecisionAboutTheRefresh(t *testing.T) {
 				t.Error("the refresh ran")
 			}
 		})
+	}
+}
+
+// TestVarlinkChangesAFeature enables and disables a feature through the
+// functions of the service. The global flags of the command line have no effect
+// on them.
+func TestVarlinkChangesAFeature(t *testing.T) {
+	h := newStatusHost(t)
+	h.feature(t, "alpha", false, "")
+	root := t.TempDir()
+	if err := os.Symlink(h.configDir, filepath.Join(root, "sysupdate.d")); err != nil {
+		t.Fatal(err)
+	}
+	setRuntimePaths(t, updex.RuntimePaths{
+		DefinitionRoots:   []string{root},
+		SysextLinkDir:     h.linkDir,
+		SysextHierarchies: []string{h.hierarchy},
+		RunExtensionsDir:  filepath.Join(t.TempDir(), "run-extensions"),
+		RollbackDir:       h.rollbackDir,
+		LockPath:          filepath.Join(t.TempDir(), "lock"),
+	})
+	setFeatureCLIFlags(t, featureCLIFlags{noRefresh: true, dryRun: true, component: "other", runner: &sysext.MockRunner{}})
+	service := newVarlinkService("test")
+
+	enabled, err := service.Enable(t.Context(), "alpha", updex.EnableFeatureOptions{Now: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := enabled.Steps; !slices.Equal(got.DownloadedFiles, []string{"alpha@2.0.0"}) || !slices.Equal(got.Linked, []string{"alpha"}) || !got.Refreshed {
+		t.Errorf("Enable = %+v", got)
+	}
+	disabled, err := service.Disable(t.Context(), "alpha", updex.DisableFeatureOptions{Now: true, Force: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := disabled.Steps; !got.Unmerged || !got.Refreshed || !slices.Contains(got.RemovedFiles, filepath.Join(h.targetDir, "alpha_2.0.0.raw")) {
+		t.Errorf("Disable = %+v", got)
 	}
 }

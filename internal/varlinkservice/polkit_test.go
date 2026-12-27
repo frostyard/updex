@@ -128,7 +128,7 @@ func TestPolkitAnswers(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			startAuthority(t, &authority{answer: polkitResult{answer.Authorized, answer.Challenge, answer.Details}})
 			wantErr, ok := want[name]
-			if err := askPolkit(t.Context(), testPeer(t), true); !ok || !errors.Is(err, wantErr) || (err == nil) != (wantErr == nil) {
+			if err := askPolkit(t.Context(), testPeer(t), actionUpdate, true); !ok || !errors.Is(err, wantErr) || (err == nil) != (wantErr == nil) {
 				t.Errorf("askPolkit = %v, want %v", err, wantErr)
 			}
 		})
@@ -139,7 +139,7 @@ func TestPolkitAnswers(t *testing.T) {
 				answer: polkitResult{Authorized: true},
 				err:    dbus.NewError(answer.Name, []any{answer.Message}),
 			})
-			if err := askPolkit(t.Context(), testPeer(t), true); err == nil || !strings.Contains(err.Error(), answer.Message) {
+			if err := askPolkit(t.Context(), testPeer(t), actionUpdate, true); err == nil || !strings.Contains(err.Error(), answer.Message) {
 				t.Errorf("askPolkit = %v, want an error with %q", err, answer.Message)
 			}
 		})
@@ -149,13 +149,13 @@ func TestPolkitAnswers(t *testing.T) {
 func TestPolkitMissing(t *testing.T) {
 	t.Run("no polkit on the bus", func(t *testing.T) {
 		startAuthority(t, nil)
-		if err := askPolkit(t.Context(), testPeer(t), true); err == nil {
+		if err := askPolkit(t.Context(), testPeer(t), actionUpdate, true); err == nil {
 			t.Error("askPolkit = nil, want an error")
 		}
 	})
 	t.Run("no bus", func(t *testing.T) {
 		t.Setenv("DBUS_SYSTEM_BUS_ADDRESS", "unix:path="+filepath.Join(socketDir(t), "none"))
-		if err := askPolkit(t.Context(), testPeer(t), true); err == nil {
+		if err := askPolkit(t.Context(), testPeer(t), actionUpdate, true); err == nil {
 			t.Error("askPolkit = nil, want an error")
 		}
 	})
@@ -166,9 +166,9 @@ func TestPolkitQuestion(t *testing.T) {
 	for interactive, wantFlags := range map[bool]uint32{false: 0, true: 1} {
 		a := &authority{}
 		startAuthority(t, a)
-		_ = askPolkit(t.Context(), testPeer(t), interactive)
+		_ = askPolkit(t.Context(), testPeer(t), "org.example.action", interactive)
 		request := <-a.requests
-		if request.action != "org.frostyard.Updex.update-features" || request.flags != wantFlags {
+		if request.action != "org.example.action" || request.flags != wantFlags {
 			t.Errorf("action %s flags %d, want flags %d", request.action, request.flags, wantFlags)
 		}
 		details := request.subject.Details
@@ -194,7 +194,7 @@ func TestCancelledQuestionClosesTheBusConnection(t *testing.T) {
 	defer cancel()
 	result := make(chan error, 1)
 	p := testPeer(t)
-	go func() { result <- askPolkit(ctx, p, true) }()
+	go func() { result <- askPolkit(ctx, p, actionUpdate, true) }()
 	request := <-a.requests
 	cancel()
 	if err := <-result; err == nil {

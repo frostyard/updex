@@ -1,6 +1,10 @@
 package updex
 
-import "strings"
+import (
+	"fmt"
+	"slices"
+	"strings"
+)
 
 // DaemonActionResult represents the result of enabling or disabling the
 // automatic update daemon.
@@ -385,6 +389,73 @@ type FeatureActionResult struct {
 	// feature is enabled and linked for the next boot, so it takes effect at
 	// the next boot instead. It is not an error.
 	RefreshSkipped string `json:"refresh_skipped,omitempty"`
+	// Steps is what the action did and what failed, also after an error. It
+	// is not part of the JSON of this type.
+	Steps FeatureSteps `json:"-"`
+}
+
+// The values of FeatureSteps.Failed.
+const (
+	StepSave    = "save"    // save the setting
+	StepInstall = "install" // download the extensions and set their links
+	StepUnmerge = "unmerge" // unmerge every extension of the host
+	StepUnlink  = "unlink"  // remove the link of an extension
+	StepRemove  = "remove"  // remove the images of an extension
+	StepRefresh = "refresh" // the refresh at the end
+)
+
+// FeatureSteps lists the steps of an enable or a disable that ended without an
+// error, and those that failed. A field without a value means that the step was
+// not done, or that it failed. It says nothing else about the host: not which extensions are
+// merged, and not whether another drop-in overrides the saved setting. A dry
+// run does no steps.
+type FeatureSteps struct {
+	// DropIn is the file in which the setting was saved.
+	DropIn string `json:"drop_in,omitempty"`
+	// DownloadedFiles lists the images that were downloaded, as
+	// component@version. That alone does not mean that they are linked.
+	DownloadedFiles []string `json:"downloaded_files,omitempty"`
+	// Linked lists the components whose link was set. A link that was right
+	// already is not in it. When StepInstall failed, it is empty and nothing
+	// is said about links.
+	Linked []string `json:"linked,omitempty"`
+	// Unmerged reports that every extension of the host was unmerged for the
+	// removal.
+	Unmerged bool `json:"unmerged,omitempty"`
+	// RemovedFiles lists the links and the images that a disable removed. The
+	// cleanup of old images after an installation is not in it.
+	RemovedFiles []string `json:"removed_files,omitempty"`
+	// Refreshed reports that the refresh at the end ran and returned no error.
+	Refreshed bool `json:"refreshed,omitempty"`
+	// Failed lists the steps that failed, each once.
+	Failed []string `json:"failed,omitempty"`
+}
+
+func (s *FeatureSteps) fail(step string) {
+	if !slices.Contains(s.Failed, step) {
+		s.Failed = append(s.Failed, step)
+	}
+}
+
+// install notes what installTransfers did. When a transfer failed, it notes no
+// link: the ones that had moved were put back, or that failed too.
+func (s *FeatureSteps) install(installs []transferInstall) {
+	for _, in := range installs {
+		if in.err != nil {
+			s.fail(StepInstall)
+		}
+		if in.outcome.Downloaded {
+			s.DownloadedFiles = append(s.DownloadedFiles, fmt.Sprintf("%s@%s", in.transfer.Component, in.outcome.Version))
+		}
+	}
+	if len(s.Failed) > 0 {
+		return
+	}
+	for _, in := range installs {
+		if in.needsImage == "" && in.imageBlocked == "" && (in.outcome.Downloaded || in.outcome.Relinked) {
+			s.Linked = append(s.Linked, in.transfer.Component)
+		}
+	}
 }
 
 // RollbackTransfer reports what RollbackFeature did, or would do, for one

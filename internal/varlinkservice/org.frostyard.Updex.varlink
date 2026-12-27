@@ -1,5 +1,6 @@
-# Updates the enabled systemd-sysext extensions of this system. The service
-# runs as root and asks polkit before it does anything.
+# Updates the enabled systemd-sysext extensions of this system, and enables and
+# disables the features they belong to. The service runs as root and asks polkit
+# before it does anything. Updating and changing features are two polkit actions.
 interface org.frostyard.Updex
 
 # A transfer that was not updated because it is not active.
@@ -57,6 +58,32 @@ type FeatureUpdate (
   refresh_skipped: ?string
 )
 
+# The steps of EnableFeature or DisableFeature that ended without an error, and
+# those that failed. A field that is absent means that the step was not done, or
+# that it failed. This says nothing else about the system: not which extensions
+# are merged, and not whether another drop-in overrides the saved setting.
+type FeatureSteps (
+  # The file in which the setting was saved.
+  drop_in: ?string,
+  # The images that were downloaded, as component@version. That alone does not
+  # mean that they are linked.
+  downloaded_files: ?[]string,
+  # The components whose link was set. A link that was right already is not in it.
+  # Absent when install failed; the reply then says nothing about links.
+  linked: ?[]string,
+  # Every extension of the system was unmerged for the removal.
+  unmerged: ?bool,
+  # The links and the images that DisableFeature removed. The cleanup of old
+  # images after an installation is not in it.
+  removed_files: ?[]string,
+  # The refresh at the end ran and returned no error.
+  refreshed: ?bool,
+  # The steps that failed: save (the setting), install (download and link the
+  # extensions), unmerge, unlink (remove a link), remove (remove an image) or
+  # refresh.
+  failed: ?[]string
+)
+
 # Downloads and installs the newest version of every enabled feature and
 # refreshes the merged extensions, as "updex features update" does. A reply
 # without an error does not always mean that the new versions run now: the
@@ -73,7 +100,41 @@ method UpdateFeatures(
   allowInteractiveAuthentication: ?bool
 ) -> (features: []FeatureUpdate)
 
-# The refresh merged the extensions, but their activation did not finish. No
+# Enables a feature: saves the setting and, with now, downloads its extensions,
+# links them and refreshes the merged ones. The rules of UpdateFeatures apply here
+# too: one reply at the end, no download after 5 minutes, and a connection that
+# ends without a reply means that the result is unknown. A reply without an error
+# means that no step failed. A step can be left out without an error, for example
+# when an extension needs a newer base image. The system log says why.
+#
+# Also returns org.varlink.service.PermissionDenied and
+# io.systemd.InteractiveAuthenticationRequired.
+method EnableFeature(
+  feature: string,
+  # Also downloads, links and refreshes, in the same call and with the same
+  # permission. Defaults to false: only the setting is saved.
+  now: ?bool,
+  # Lets polkit ask the user to authenticate. Defaults to false.
+  allowInteractiveAuthentication: ?bool
+) -> (steps: FeatureSteps)
+
+# Disables a feature: saves the setting and, with now, unmerges every extension of
+# the system, removes the links and images of this feature's extensions, and
+# refreshes. An extension that another enabled feature uses is not removed. The
+# rules of EnableFeature apply here too.
+method DisableFeature(
+  feature: string,
+  # Also unmerges, removes and refreshes, in the same call and with the same
+  # permission. Defaults to false: only the setting is saved.
+  now: ?bool,
+  # Lets now remove extensions that are active. Defaults to false: the reply is
+  # then the error ExtensionsActive.
+  force: ?bool,
+  # Lets polkit ask the user to authenticate. Defaults to false.
+  allowInteractiveAuthentication: ?bool
+) -> (steps: FeatureSteps)
+
+# The activation of the extensions did not finish after the update. No
 # component in features has an error. A restart may help.
 error ActivationIncomplete (
   features: []FeatureUpdate,
@@ -85,6 +146,19 @@ error ActivationIncomplete (
 # when the update failed before it reached one or when nothing is enabled.
 error UpdateFailed (
   features: []FeatureUpdate,
+  message: string
+)
+
+# DisableFeature with now, but without force, would remove an extension that is
+# active or may be. Nothing was changed.
+error ExtensionsActive ()
+
+# The feature was not enabled or disabled, or a step failed. steps says what was
+# done and what failed. When it is empty, the call was refused before the first
+# step and nothing was changed. message is a fixed text for people that says the
+# same, and the system log has the details.
+error FeatureChangeFailed (
+  steps: FeatureSteps,
   message: string
 )
 

@@ -38,18 +38,27 @@ func newVarlinkServerCmd() *cobra.Command {
 }
 
 func newVarlinkService(version string) *varlinkservice.Service {
+	// The global flags of the CLI have no effect here.
+	client := func() *updex.Client {
+		return updex.NewClient(updex.ClientConfig{
+			Progress:        varlinkservice.NewReporter(newReporter()),
+			SysextRunner:    sysextRunner,
+			BootcRunner:     bootcRunner,
+			ErofsDumpRunner: erofsDumpRunner,
+			Paths:           runtimePaths,
+		})
+	}
 	return &varlinkservice.Service{
 		Version: version,
 		Log:     log.New(os.Stderr, "", 0),
 		Update: func(ctx context.Context) ([]updex.UpdateFeaturesResult, error) {
-			client := updex.NewClient(updex.ClientConfig{
-				Progress:        varlinkservice.NewReporter(newReporter()),
-				SysextRunner:    sysextRunner,
-				BootcRunner:     bootcRunner,
-				ErofsDumpRunner: erofsDumpRunner,
-				Paths:           runtimePaths,
-			})
-			return client.UpdateFeatures(ctx, updex.UpdateFeaturesOptions{FailUncheckedRefresh: true})
+			return client().UpdateFeatures(ctx, updex.UpdateFeaturesOptions{FailUncheckedRefresh: true})
+		},
+		Enable: func(ctx context.Context, feature string, opts updex.EnableFeatureOptions) (*updex.FeatureActionResult, error) {
+			return client().EnableFeature(ctx, feature, opts)
+		},
+		Disable: func(ctx context.Context, feature string, opts updex.DisableFeatureOptions) (*updex.FeatureActionResult, error) {
+			return client().DisableFeature(ctx, feature, opts)
 		},
 	}
 }

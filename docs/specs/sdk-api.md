@@ -608,6 +608,10 @@ In dry-run mode, enable/disable skip writing drop-ins and skip sysext/filesystem
 
 **Refresh failures are reported, not swallowed.** When `Now: true` (and not `NoRefresh`/`DryRun`), both methods finish with `systemd-sysext refresh`. That call is `sysext.DefaultRunner.Refresh`, the sequence of [ADR-0019](../adr/0019-apply-merged-sysusers-and-tmpfiles-on-a-live-refresh.md): a `systemd-sysusers` failure counts as a refresh failure, and a `systemd-tmpfiles --create` failure is only a warning on stderr. If that refresh fails after every filesystem change succeeded, the result still records what was done (`DropIn`, `DownloadedFiles`, or `Unmerged`/`RemovedFiles`), but `Success` is `false`, `RefreshError` and `Error` both carry `sysext refresh failed: …`, `NextActionMessage` says how to finish activation, and the method returns that error. The message follows the error: when it wraps `sysext.ErrActivationIncomplete` (the images merged, only `systemd-sysusers` failed), enable says `… downloaded and merged, but activation did not finish (the sysext accounts may be missing); reboot to finish it`, disable says `… removed; the remaining extensions are merged, but activation did not finish (the sysext accounts may be missing); reboot to finish it`, and rollback says `… the extensions are merged, but activation did not finish (the sysext accounts may be missing); reboot to finish it`, because a plain `systemd-sysext refresh` does not run `systemd-sysusers`. For the same reason, every other enable or rollback refresh failure says the merge state is not known and advises a reboot (#479); disable keeps the `systemd-sysext refresh` (or reboot) advice, because the remaining extensions were active before and their accounts exist. For `DisableFeature` this matters most: `Unmerge()` already detached every extension on the host, and a failed refresh does not prove what is merged now (a first refresh without a reload may have merged the rest before the last one failed), so the remaining extensions may stay unmerged — only a refresh error that is not `ErrActivationIncomplete` says so. The CLI prints the completed steps, then `Error: …` and the next action, and exits non-zero.
 
+**Refusals.** `errors.Is` finds `ErrFeatureNotFound`, `ErrFeatureMasked`, `ErrExtensionsActive` (`DisableFeature{Now}` without `Force` would remove an extension that is active or whose state is unknown) and `ErrRefreshBlocked` (the refresh after the unmerge would not be safe). Nothing was changed then.
+
+**Steps.** `FeatureActionResult.Steps` lists the steps that ended without an error and those that failed (`Failed`, the `Step…` constants), also after an error. It is not in the JSON of the result; the Varlink service sends it ([FeatureSteps](#featuresteps)). A link that cannot be removed is a failed step (`StepUnlink`), although the method only warns about it. A dry run does no steps.
+
 Both methods reject missing or masked features before writing drop-ins. The drop-in target directory depends on where the feature file was discovered (`config.ComponentOfPath(f.FilePath)`): a feature found under a `sysupdate.<name>.d/` component writes to `/etc/sysupdate.<name>.d/<feature>.feature.d/00-updex.conf` (via `config.EtcComponentDir(name)`); a feature from the legacy default directory or a `ClientConfig.Definitions` override keeps the original `/etc/sysupdate.d/<feature>.feature.d/00-updex.conf` path. Dry-run returns that would-be path but leaves `FeatureActionResult.DropIn` empty because no file was written.
 
 **EnableFeatureOptions:**
@@ -947,6 +951,8 @@ type FeatureActionResult struct {
     PendingActivations []PendingActivation `json:"pending_activations,omitzero"` // other sysexts the refresh activates (see Refresh warning)
     Inactive           []InactiveTransfer  `json:"inactive,omitzero"`            // enable: transfers not downloaded because they are not active (see Activation rule)
     Kept               []KeptTransfer      `json:"kept,omitzero"`                // disable --now: transfers not removed because another enabled feature still activates them
+
+    Steps FeatureSteps `json:"-"` // what was done and what failed (see FeatureSteps)
 }
 
 // InactiveTransfer: a transfer a feature command did not act on.
@@ -967,6 +973,23 @@ type KeptTransfer struct {
 `RefreshError` is non-empty only when every requested change succeeded and the closing `systemd-sysext refresh` did not; `Success` is then `false`, `Error` mirrors `RefreshError`, and `NextActionMessage` tells the operator how to activate (see EnableFeature / DisableFeature above).
 
 > **Note:** Slice fields use `omitzero` (Go 1.24+) — they are omitted from JSON when nil/empty. Scalar fields use `omitempty` for the same effect on zero values.
+
+### FeatureSteps
+
+```go
+type FeatureSteps struct {
+    DropIn          string   `json:"drop_in,omitempty"`          // the file in which the setting was saved
+    DownloadedFiles []string `json:"downloaded_files,omitempty"` // downloaded images, as component@version
+    Linked          []string `json:"linked,omitempty"`           // components whose link was set; empty when StepInstall failed
+    Unmerged        bool     `json:"unmerged,omitempty"`         // every extension of the host was unmerged
+    RemovedFiles    []string `json:"removed_files,omitempty"`    // links and images that a disable removed
+    Refreshed       bool     `json:"refreshed,omitempty"`        // the refresh at the end returned no error
+    Failed          []string `json:"failed,omitempty"`           // StepSave, StepInstall, StepUnmerge, StepUnlink, StepRemove, StepRefresh
+}
+```
+
+It does not say which extensions are merged, or whether another drop-in overrides
+the saved setting.
 
 ### UpdateFeaturesResult / UpdateResult
 

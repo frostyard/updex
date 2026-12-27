@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/frostyard/std/reporter"
 	"github.com/frostyard/updex/v2/sysext"
@@ -25,11 +26,30 @@ const (
 	textBoth             = "One or more components could not be updated, and the activation of the others did not finish." + seeLog
 	textRefreshFailed    = "One or more components could not be updated, and the refresh of the extensions failed." + seeLog
 	textRefreshUnchecked = "The extensions were not refreshed, because one of them could not be checked. New versions may not be active." + seeLog
-	textActivation       = "The extensions were merged, but their activation did not finish. A restart may finish it." + seeLog
+	textActivation       = "The activation of the extensions did not finish. A restart may finish it." + seeLog
 	textFailed           = "The update did not finish." + seeLog
 
 	textRefreshSkipped = "refresh skipped: an extension could not be checked"
 )
+
+// The texts for a feature that was to be enabled or disabled. The first ones are
+// for a call that ended before its first step.
+const (
+	textNoFeature      = "This system has no feature with this name. Nothing was changed."
+	textMasked         = "The feature is masked on this system. Nothing was changed."
+	textRefreshBlocked = "The extensions cannot be removed, because a refresh of the extensions is not safe now. Nothing was changed."
+	textNotStarted     = "The change could not be started. Nothing was changed."
+)
+
+// stepTexts has the text for each step that failed. It says only that.
+var stepTexts = map[string]string{
+	updex.StepSave:    "The setting of the feature could not be saved.",
+	updex.StepInstall: "Not every extension of the feature could be installed.",
+	updex.StepUnmerge: "The extensions could not be unmerged.",
+	updex.StepUnlink:  "Not every link of the extensions could be removed.",
+	updex.StepRemove:  "Not every file of the extensions could be removed.",
+	updex.StepRefresh: "The refresh of the extensions failed.",
+}
 
 // componentTexts has the text for each updex.UpdateResult.ErrorClass.
 var componentTexts = map[string]string{
@@ -136,4 +156,29 @@ func failure(results []updex.UpdateFeaturesResult, err, limit error) (name, mess
 		return errUpdateFailed, textRefreshUnchecked
 	}
 	return errUpdateFailed, textFailed
+}
+
+// changeFailure returns the error name and the message for a feature that was
+// to be enabled or disabled when that ended with err or with a failed step. The
+// message is empty for an error without parameters.
+func changeFailure(steps updex.FeatureSteps, err error) (name, message string) {
+	switch {
+	case errors.Is(err, updex.ErrBusy):
+		return errOperationInProgress, ""
+	case errors.Is(err, updex.ErrExtensionsActive):
+		return errExtensionsActive, ""
+	case errors.Is(err, updex.ErrFeatureNotFound):
+		return errFeatureChangeFailed, textNoFeature
+	case errors.Is(err, updex.ErrFeatureMasked):
+		return errFeatureChangeFailed, textMasked
+	case errors.Is(err, updex.ErrRefreshBlocked):
+		return errFeatureChangeFailed, textRefreshBlocked
+	case len(steps.Failed) == 0:
+		return errFeatureChangeFailed, textNotStarted
+	}
+	var texts []string
+	for _, step := range steps.Failed {
+		texts = append(texts, stepTexts[step])
+	}
+	return errFeatureChangeFailed, strings.Join(texts, " ")
 }

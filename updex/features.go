@@ -194,13 +194,44 @@ func lookupFeature(features []*config.Feature, name, action string) (*config.Fea
 	for _, f := range features {
 		if f.Name == name {
 			if f.Masked {
-				return nil, fmt.Errorf("feature '%s' is masked and cannot be %s", name, action)
+				return nil, refuse(ErrFeatureMasked, "feature '%s' is masked and cannot be %s", name, action)
 			}
 			return f, nil
 		}
 	}
 
-	return nil, fmt.Errorf("feature '%s' not found", name)
+	return nil, refuse(ErrFeatureNotFound, "feature '%s' not found", name)
+}
+
+// The reasons why EnableFeature and DisableFeature refuse to act. Nothing was
+// changed then. Callers can test for them with errors.Is; the error text names
+// the feature or the extensions.
+var (
+	// ErrFeatureNotFound reports that the domain has no feature of that name.
+	ErrFeatureNotFound = errors.New("feature not found")
+	// ErrFeatureMasked reports that the feature is masked.
+	ErrFeatureMasked = errors.New("feature is masked")
+	// ErrExtensionsActive reports that DisableFeature with Now would remove
+	// an extension that is active, or whose state is unknown, and that Force
+	// is not set.
+	ErrExtensionsActive = errors.New("extensions are active")
+	// ErrRefreshBlocked reports that DisableFeature with Now could not run the
+	// refresh that has to follow its unmerge: it would activate an extension
+	// that the running image cannot run or that could not be checked.
+	ErrRefreshBlocked = errors.New("the refresh is not safe")
+)
+
+// refusal is an error with its own text that errors.Is finds as reason.
+type refusal struct {
+	text   string
+	reason error
+}
+
+func (e *refusal) Error() string { return e.text }
+func (e *refusal) Unwrap() error { return e.reason }
+
+func refuse(reason error, format string, args ...any) error {
+	return &refusal{text: fmt.Sprintf(format, args...), reason: reason}
 }
 
 // selectFeatures validates the feature names an operation is limited to
@@ -359,12 +390,14 @@ func (c *Client) enableFeature(ctx context.Context, name string, opts EnableFeat
 	// Create drop-in directory and file
 	dropInFile, err := c.writeFeatureDropIn(f, true, opts.DryRun)
 	if err != nil {
+		result.Steps.fail(StepSave)
 		result.Error = err.Error()
 		c.warn("%s", result.Error)
 		return result, err
 	}
 	if !opts.DryRun {
 		result.DropIn = dropInFile
+		result.Steps.DropIn = dropInFile
 	}
 
 	// notLinked collects why an image was downloaded but not linked: it needs
@@ -400,6 +433,7 @@ func (c *Client) enableFeature(ctx context.Context, name string, opts EnableFeat
 				// The feature's transfers are staged first and linked
 				// together: when one fails, none is linked.
 				installs := c.installTransfers(ctx, name, featureTransfers, installFeatureOptions{Domain: transfers})
+				result.Steps.install(installs)
 				for _, in := range installs {
 					if in.err != nil && !in.notLinked {
 						err := fmt.Errorf("failed to download %s: %w", in.transfer.Component, in.err)
@@ -465,6 +499,7 @@ func (c *Client) enableFeature(ctx context.Context, name string, opts EnableFeat
 						// and gets the reboot advice too (#479): a plain
 						// `systemd-sysext refresh` runs no systemd-sysusers (ADR-0019),
 						// so it can merge the new sysext without its accounts.
+						result.Steps.fail(StepRefresh)
 						err = fmt.Errorf("sysext refresh failed: %w", err)
 						c.warn("%s", err)
 						result.RefreshError = err.Error()
@@ -476,6 +511,7 @@ func (c *Client) enableFeature(ctx context.Context, name string, opts EnableFeat
 						}
 						return result, err
 					}
+					result.Steps.Refreshed = true
 				}
 			}
 		}
@@ -615,7 +651,7 @@ func (c *Client) disableFeature(ctx context.Context, name string, opts DisableFe
 			}
 			result.Error = errMsg
 			c.warn("%s", errMsg)
-			return result, errors.New(errMsg)
+			return result, refuse(ErrExtensionsActive, "%s", errMsg)
 		}
 
 		if len(mergedExtensions) > 0 && opts.Force {
@@ -643,19 +679,21 @@ func (c *Client) disableFeature(ctx context.Context, name string, opts DisableFe
 			result.Error = errMsg
 			result.NextActionMessage = fmt.Sprintf("Run 'updex features disable %s' without --now and reboot: the refresh after an unmerge would activate a sysext the running image cannot run.", name)
 			c.warn("%s", errMsg)
-			return result, errors.New(errMsg)
+			return result, refuse(ErrRefreshBlocked, "%s", errMsg)
 		}
 	}
 
 	// Create drop-in directory and file
 	dropInFile, err := c.writeFeatureDropIn(f, false, opts.DryRun)
 	if err != nil {
+		result.Steps.fail(StepSave)
 		result.Error = err.Error()
 		c.warn("%s", result.Error)
 		return result, err
 	}
 	if !opts.DryRun {
 		result.DropIn = dropInFile
+		result.Steps.DropIn = dropInFile
 	}
 
 	// Handle --now (or --remove for backward compat): remove files and unmerge
@@ -672,12 +710,14 @@ func (c *Client) disableFeature(ctx context.Context, name string, opts DisableFe
 		if opts.Now && !opts.DryRun {
 			c.msg("Unmerging extensions")
 			if err := c.runner.Unmerge(); err != nil {
+				result.Steps.fail(StepUnmerge)
 				err = fmt.Errorf("failed to unmerge: %w", err)
 				result.Error = err.Error()
 				c.warn("%s", result.Error)
 				return result, err
 			}
 			result.Unmerged = true
+			result.Steps.Unmerged = true
 		} else if opts.Now && opts.DryRun {
 			c.msg("Would unmerge extensions")
 			result.PendingActivations = pending
@@ -693,13 +733,20 @@ func (c *Client) disableFeature(ctx context.Context, name string, opts DisableFe
 				allRemoved = append(allRemoved, t.Component+" (would remove)")
 			} else {
 				// Remove the symlink from /var/lib/extensions
+				link := filepath.Join(c.paths.sysextLinkDir, sysext.SysextLinkName(t))
+				_, noLink := os.Lstat(link)
 				if err := sysext.UnlinkFromSysextAt(t, c.paths.sysextLinkDir); err != nil {
+					result.Steps.fail(StepUnlink)
 					c.warn("failed to unlink %s: %v", t.Component, err)
+				} else if noLink == nil {
+					result.Steps.RemovedFiles = append(result.Steps.RemovedFiles, link)
 				}
 
 				// Remove all versions
 				removed, err := sysext.RemoveAllVersionsAt(t, c.paths.sysextLinkDir)
+				result.Steps.RemovedFiles = append(result.Steps.RemovedFiles, removed...)
 				if err != nil {
+					result.Steps.fail(StepRemove)
 					err = fmt.Errorf("failed to remove files for %s: %w", t.Component, err)
 					result.Error = err.Error()
 					c.warn("%s", result.Error)
@@ -727,6 +774,7 @@ func (c *Client) disableFeature(ctx context.Context, name string, opts DisableFe
 				// extensions merged and only systemd-sysusers failed, they
 				// are merged: say that, and that a reboot finishes the
 				// activation.
+				result.Steps.fail(StepRefresh)
 				err = fmt.Errorf("sysext refresh failed: %w", err)
 				c.warn("%s", err)
 				result.RefreshError = err.Error()
@@ -738,6 +786,7 @@ func (c *Client) disableFeature(ctx context.Context, name string, opts DisableFe
 				}
 				return result, err
 			}
+			result.Steps.Refreshed = true
 		}
 	}
 

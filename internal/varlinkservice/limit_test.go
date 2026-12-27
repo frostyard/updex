@@ -42,6 +42,8 @@ func (r *slowRunner) LinkToSysextAt(t *config.Transfer, dir string) error {
 type limitHost struct {
 	t                          *testing.T
 	definitions, images, links string
+	merged                     string // the hierarchy with the merged state
+	lock, osRelease            string
 	commands                   string // one line for each refresh command that ended
 	runner                     *slowRunner
 }
@@ -53,16 +55,19 @@ func newLimitHost(t *testing.T, refresh, sysusers string) *limitHost {
 	root := t.TempDir()
 	h := &limitHost{
 		t: t, definitions: filepath.Join(root, "sysupdate.d"), images: t.TempDir(), links: t.TempDir(),
+		merged: t.TempDir(), lock: filepath.Join(root, "lock"), osRelease: filepath.Join(root, "os-release"),
 		commands: filepath.Join(root, "commands"), runner: &slowRunner{},
 	}
 	if err := os.Mkdir(h.definitions, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	h.write(h.osRelease, "ID=snow\nIMAGE_VERSION=20261001000000\n")
 	bin := t.TempDir()
 	for name, code := range map[string]string{
 		"systemd-sysext":   `[ "$1" = --version ] && { echo "systemd 262 (262)"; exit; }` + "\n" + refresh,
 		"systemd-sysusers": sysusers,
 		"systemd-tmpfiles": "",
+		"bootc":            `echo '{"status":{"staged":null,"booted":{"image":{"version":"20261001000000"}}}}'`,
 	} {
 		script := "#!/bin/sh\n" + code + "\necho \"" + name + " $1\" >> '" + h.commands + "'\n"
 		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
@@ -140,11 +145,12 @@ func (h *limitHost) client() *updex.Client {
 	h.t.Helper()
 	return updex.NewClient(updex.ClientConfig{SysextRunner: h.runner, Paths: updex.RuntimePaths{
 		DefinitionRoots:   []string{filepath.Dir(h.definitions)},
+		OSReleasePaths:    []string{h.osRelease},
 		SysextLinkDir:     h.links,
-		SysextHierarchies: []string{h.t.TempDir()},
+		SysextHierarchies: []string{h.merged},
 		RunExtensionsDir:  h.t.TempDir(),
 		RollbackDir:       h.t.TempDir(),
-		LockPath:          filepath.Join(h.t.TempDir(), "lock"),
+		LockPath:          h.lock,
 		LastRunPath:       filepath.Join(h.t.TempDir(), "last-run.json"),
 	}})
 }
