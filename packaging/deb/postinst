@@ -1,0 +1,32 @@
+#!/bin/sh
+# postinst of the frostyard-updex Debian package. It starts
+# updex-varlink.socket on a running system; without this, the socket waits for
+# the next boot. The link in sockets.target.wants is what turns the socket on
+# (ADR-0025), so there is nothing to enable here, and no other unit is touched.
+set -e
+
+socket=updex-varlink.socket
+
+case "$1" in
+configure | abort-upgrade | abort-deconfigure | abort-remove)
+	# An image build or a chroot has no running systemd to ask.
+	if [ -z "${DPKG_ROOT:-}" ] && [ -d /run/systemd/system ]; then
+		systemctl --system daemon-reload >/dev/null || true
+		case "$(systemctl is-enabled "$socket" 2>/dev/null || true)" in
+		masked*) ;; # The administrator turned it off.
+		*)
+			if ! systemctl --quiet is-active "$socket"; then
+				# Not "start": deb-systemd-invoke refuses that for a unit
+				# without an [Install] section, as this one is.
+				# reload-or-restart starts an inactive unit, and
+				# deb-systemd-invoke still asks policy-rc.d first. A failed
+				# start must not fail the installation.
+				deb-systemd-invoke reload-or-restart "$socket" >/dev/null || true
+			fi
+			;;
+		esac
+	fi
+	;;
+esac
+
+exit 0

@@ -180,8 +180,8 @@ The `frostyard-updex` package ships the auto-update timer and service
 - `/usr/lib/systemd/system/updex-update.timer`
 - `/usr/lib/systemd/system/updex-update.service`
 
-Both are mode 0644 and **disabled**: the package has no maintainer script and
-runs no `systemctl`. The service runs
+Both are mode 0644 and **disabled**: no maintainer script of the package
+enables or starts them. The service runs
 `/usr/bin/updex features update --no-refresh` as a sandboxed `oneshot`, after
 `network-online.target`, only on AC power (`ConditionACPower=true`), with
 `TimeoutStartSec=2h` as a backstop for a stuck run; the timer
@@ -244,11 +244,20 @@ administrator adds a polkit rule for the first action only. The package ships no
 rule.
 
 An image needs no preset for it: the socket has no `[Install]` section, so
-`systemctl preset-all` does not change it. After an installation on a running
-system, the socket starts at the next boot or with
-`systemctl start updex-varlink.socket`. An administrator stops new connections
+`systemctl preset-all` does not change it. An administrator stops new connections
 with `systemctl mask --now updex-varlink.socket`; instances that already serve a
 connection go on.
+
+Installing or upgrading the deb on a running system also starts the socket, so
+it does not wait for the next boot. Its `postinst` (`packaging/deb/postinst`)
+does nothing without a running systemd, as in an image build or a chroot. It
+leaves a masked or an already active socket alone, and a failed start does not
+fail the installation. A socket that was only stopped is started again. The
+`postinst` calls `deb-systemd-invoke reload-or-restart`, so `policy-rc.d` can
+forbid the start; `deb-systemd-invoke start` would refuse a unit without an
+`[Install]` section. The rpm and apk packages have no script: there the socket
+starts at the next boot or with `systemctl start updex-varlink.socket`.
+Removing the package does not stop a socket that is listening.
 
 The socket starts only with systemd 262 or later; before that it stays off
 without a failure. Two conditions do this: `ConditionVersion=|systemd >= 262`,

@@ -1277,7 +1277,7 @@ which supersedes [ADR-0007](../adr/0007-daemon-stages-never-activates.md).
   (`updex/units_hook_contract_test.go` compares them byte for byte).
 - **Packaged units.** The `frostyard-updex` package installs
   `/usr/lib/systemd/system/updex-update.timer` and `.service`, disabled (no
-  maintainer script). The hidden `updex-cli units --output-dir DIR` command writes
+  maintainer script enables them). The hidden `updex-cli units --output-dir DIR` command writes
   them, `scripts/units.sh` runs it as a GoReleaser `before.hooks` entry (next to
   `completions.sh` and `manpages.sh`; output in the gitignored `units/`), and
   `nfpms.contents` installs them with mode 0644. Both `make ci` and the CI
@@ -1754,14 +1754,16 @@ The packaged modes of the completions and man page are in the
 `updex-update.{timer,service}` from `updex.DaemonUnits()` and
 `updex-suite-switch.service` from `updex.SuiteSwitchUnit()`, and
 `nfpms.contents` installs all 3 (mode 0644) under `/usr/lib/systemd/system`;
-the package ships no maintainer scripts and does not enable these units (see
+the package does not enable these units (see
 [Auto-update daemon](#auto-update-daemon)). It does start
 `updex-varlink.socket` at boot, with a link in `sockets.target.wants`
-(`updex/varlink_packaging_contract_test.go`). `updex/units_hook_contract_test.go`
+(`updex/varlink_packaging_contract_test.go`), and the deb's only maintainer
+script, `packaging/deb/postinst`, starts it on a running system
+(`updex/deb_postinst_contract_test.go`). `updex/units_hook_contract_test.go`
 runs the hook (skipped under `-short`), compares the files byte for byte with
 the generator, pins their contract lines (also the bounded retry and that boot
 does not wait for the suite-switch unit), the `.goreleaser.yaml` hook order, the
-3 `nfpms.contents` destinations, the absence of maintainer scripts and the CI
+3 `nfpms.contents` destinations, the absence of other maintainer scripts and the CI
 steps, and runs `scripts/check-deb-units.sh` against a fake `dpkg-deb`.
 `make units-check` fails on any output line containing `updex-`, because
 `systemd-analyze verify` exits 0 for an unknown directive, and a missing
