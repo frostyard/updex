@@ -228,61 +228,80 @@ func TestRunFeaturesCheck_TextMarksFailedComponent(t *testing.T) {
 	}
 }
 
-// TestRunFeaturesUpdate_RefreshFailure_JSONEmitsResultsAndErrors verifies
-// that when the batched sysext refresh fails after a successful install,
-// --json still emits the populated results array (Installed=true is
-// accurate) and the handler returns the refresh error so the process exits
-// non-zero.
-func TestRunFeaturesUpdate_RefreshFailure_JSONEmitsResultsAndErrors(t *testing.T) {
-	configDir := t.TempDir()
-	targetDir := t.TempDir()
-	sysextDir := t.TempDir()
-
-	extContent := []byte("fake extension content")
+func TestRunFeaturesUpdate_JSONRebootAdvice(t *testing.T) {
+	const image = "testext_1.0.0.raw"
+	const rebootAdvice = "Reboot required to activate changes"
+	content := []byte("fake extension content")
 	server := testutil.NewTestServer(t, testutil.TestServerFiles{
-		Files:   map[string]string{"testext_1.0.0.raw": sha256Hex(extContent)},
-		Content: map[string][]byte{"testext_1.0.0.raw": extContent},
+		Files:   map[string]string{image: sha256Hex(content)},
+		Content: map[string][]byte{image: content},
 	})
 	defer server.Close()
-	writeFeatureFile(t, configDir, "testfeature", true)
-	writeFeatureTransferFile(t, configDir, targetDir, "testext", "testfeature", server.URL)
 
 	oldDefinitions, oldNoRefresh, oldNoVac := definitions, noRefresh, featureUpdateNoVac
 	oldDryRun, oldJSONOutput, oldSilent := clix.DryRun, clix.JSONOutput, clix.Silent
-	oldGetEUID, oldRunner, oldSysextDir := getEUID, sysextRunner, sysext.SysextDir
+	oldGetEUID, oldRunner := getEUID, sysextRunner
 	t.Cleanup(func() {
 		definitions, noRefresh, featureUpdateNoVac = oldDefinitions, oldNoRefresh, oldNoVac
 		clix.DryRun, clix.JSONOutput, clix.Silent = oldDryRun, oldJSONOutput, oldSilent
-		getEUID, sysextRunner, sysext.SysextDir = oldGetEUID, oldRunner, oldSysextDir
+		getEUID, sysextRunner = oldGetEUID, oldRunner
 	})
-	definitions = configDir
-	noRefresh = false
 	featureUpdateNoVac = true
-	clix.DryRun = false
-	clix.JSONOutput = true
-	clix.Silent = true
+	clix.DryRun, clix.JSONOutput, clix.Silent = false, true, true
 	getEUID = func() int { return 0 }
-	runner := &sysext.MockRunner{RefreshErr: errors.New("systemd-sysext refresh: exit status 1")}
-	sysextRunner = runner
-	sysext.SysextDir = sysextDir
 
-	output, err := captureStdout(t, func() error {
-		cmd := &cobra.Command{}
-		cmd.SetContext(t.Context())
-		return runFeaturesUpdate(cmd, nil)
-	})
-	if err == nil || !strings.Contains(err.Error(), "sysext refresh failed") {
-		t.Fatalf("expected the refresh error to be returned, got %v", err)
-	}
-	if !runner.RefreshCalled {
-		t.Error("expected refresh to be attempted")
-	}
-	var results []updex.UpdateFeaturesResult
-	if jsonErr := json.Unmarshal([]byte(output), &results); jsonErr != nil {
-		t.Fatalf("stdout is not a JSON array: %v\n%s", jsonErr, output)
-	}
-	if len(results) != 1 || len(results[0].Results) != 1 || !results[0].Results[0].Installed || results[0].Results[0].Error != "" {
-		t.Errorf("expected the successful install to be reported, got %+v", results)
+	for _, tc := range []struct {
+		name       string
+		staged     bool
+		noRefresh  bool
+		refreshErr error
+		wantAdvice string
+	}{
+		{name: "download then refresh"},
+		{name: "relink then refresh", staged: true},
+		{name: "no refresh", noRefresh: true, wantAdvice: rebootAdvice},
+		{name: "failed refresh", refreshErr: errors.New("systemd-sysext refresh: exit status 1"), wantAdvice: rebootAdvice},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			definitions = t.TempDir()
+			targetDir := t.TempDir()
+			writeFeatureFile(t, definitions, "testfeature", true)
+			writeFeatureTransferFile(t, definitions, targetDir, "testext", "testfeature", server.URL)
+			if tc.staged {
+				if err := os.WriteFile(filepath.Join(targetDir, image), content, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			noRefresh = tc.noRefresh
+			runner := &sysext.MockRunner{RefreshErr: tc.refreshErr}
+			sysextRunner = runner
+			out, err := captureStdout(t, func() error {
+				cmd := &cobra.Command{}
+				cmd.SetContext(t.Context())
+				return runFeaturesUpdate(cmd, nil)
+			})
+			if tc.refreshErr != nil {
+				if !errors.Is(err, updex.ErrRefreshFailed) {
+					t.Fatalf("runFeaturesUpdate: %v, want ErrRefreshFailed", err)
+				}
+			} else if err != nil {
+				t.Fatalf("runFeaturesUpdate: %v", err)
+			}
+			if runner.RefreshCalled == tc.noRefresh {
+				t.Errorf("Refresh called = %t, want %t", runner.RefreshCalled, !tc.noRefresh)
+			}
+			var results []updex.UpdateFeaturesResult
+			if err := json.Unmarshal([]byte(out), &results); err != nil || len(results) != 1 || len(results[0].Results) != 1 {
+				t.Fatalf("expected one JSON transfer result: %v\n%s", err, out)
+			}
+			r := results[0].Results[0]
+			if !r.Installed || !r.Linked || r.Downloaded == tc.staged || r.Error != "" {
+				t.Errorf("unexpected transfer result: %+v", r)
+			}
+			if r.NextActionMessage != tc.wantAdvice || (tc.wantAdvice == "" && strings.Contains(out, `"next_action_message"`)) {
+				t.Errorf("next_action_message = %q, want %q (omitted when empty)", r.NextActionMessage, tc.wantAdvice)
+			}
+		})
 	}
 }
 
