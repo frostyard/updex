@@ -109,7 +109,7 @@ Without `now`, both methods only save the setting.
 | `org.frostyard.Updex.ActivationIncomplete` | `features`, `message` | The activation of the extensions did not finish, because `systemd-sysusers` failed. Accounts can be missing. No component in `features` has an `error`. A restart may help; the journal has the cause. |
 | `org.frostyard.Updex.UpdateFailed` | `features`, `message` | The update failed, or a component of it did, also when the activation did not finish either. Or the refresh was left out, because an extension that it may activate could not be checked. That is also so for an extension with a minimum image version when the running image has no numeric `IMAGE_VERSION`. `features` has the results so far, and can be empty. |
 | `org.frostyard.Updex.ExtensionsActive` | none | `DisableFeature` with `now` and without `force` would remove an extension that is active, or whose state could not be read. Nothing was changed. |
-| `org.frostyard.Updex.FeatureChangeFailed` | `steps`, `message` | A step failed: `steps.failed` names it, and the other fields say what was done. When `steps` is empty, the call was refused before the first step and nothing was changed: the feature does not exist or is masked, the definitions could not be read, or the refresh after a removal would not be safe. |
+| `org.frostyard.Updex.FeatureChangeFailed` | `steps`, `message` | A step failed: `steps.failed` names it, and the other fields say what was done. When `steps` is empty, the call was refused before the first step and nothing was changed, for example because the feature does not exist or is masked, the definitions could not be read, or the refresh after a removal would not be safe. |
 | `org.frostyard.Updex.OperationInProgress` | none | Another updex operation holds the lock, from the service or the command line. Nothing was changed. |
 | `org.varlink.service.PermissionDenied` | none | polkit said no, the user dismissed the question, the caller could not be identified, or polkit could not be asked. The journal has the reason. |
 | `io.systemd.InteractiveAuthenticationRequired` | none | The user has to authenticate, and the call did not allow the question or no authentication agent runs for the caller. |
@@ -142,8 +142,7 @@ without the URLs, because they can contain passwords.
   starts. A component that needs one has an `error`, and the reply is
   `UpdateFailed`. A link step or a refresh that has begun runs to its end, and
   the reply says how it ended: an update that needs more than 5 minutes only for
-  that is not a failure. For `EnableFeature` with `now`, the reply is then
-  `FeatureChangeFailed` with the failed step `install`.
+  that is not a failure. 
 - After the 5 minutes, updex cannot read compressed images, because it starts no
   `dump.erofs`. If the refresh would activate one, the refresh is left out, the
   reply is `UpdateFailed` and `refresh_skipped` says why. The links stay.

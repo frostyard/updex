@@ -30,8 +30,7 @@ sentence that there is one method without names and options. The contract is
 - **Their own polkit action,** `org.frostyard.Updex.change-features`, with the
   same defaults as the one for updates. An administrator can allow updates and
   not this. The two methods share it: who may turn a feature on may turn it off.
-- **One call, one question.** `now` downloads or removes the extensions in the
-  same call, so the user enters a password once for all of it.
+- **One call, one question.** `now` downloads or removes the extensions in the same call, which needs no second authorization.
 - **The options are `now` and, to disable, `force`.** The caller cannot choose a
   definition directory, a component, a dry run or a refresh that is left out. A
   parameter that a method does not have is refused.
