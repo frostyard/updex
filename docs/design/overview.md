@@ -9,7 +9,7 @@ and daemon workflows live behind public `updex.Client` methods. The CLI is a
 thin wrapper that authorizes privileged operations, parses flags, calls the
 SDK, and formats structured results.
 
-Public repository observability is indexed at `docs/metrics/README.md` (a real tree, per ADR-0012). That page links live CI, nightly compliance, Codecov, pull-request, AI-fix, and release evidence and excludes secrets, private prompts, vulnerability embargoes, and managed-host telemetry; the monthly acceptance metric consumed by `.github/auto-qa-tuning.json` is defined in `docs/specs/pr-acceptance-metric.md` (`docs/metrics.md` resolves to it), and the whole declare→review→gate→learn→observe loop is `docs/design/quality-loop.md`. `updex/public_metrics_contract_test.go` prevents the ACMM paths, the substantive signal contract, and the tuning reference from drifting apart.
+Public repository observability is indexed at `docs/metrics/README.md` (a real tree, per ADR-0012). That page links live CI, nightly compliance, Codecov, pull-request, and release evidence and excludes secrets, private prompts, vulnerability embargoes, and managed-host telemetry; the monthly acceptance metric consumed by `.github/auto-qa-tuning.json` is defined in `docs/specs/pr-acceptance-metric.md` (`docs/metrics.md` resolves to it), and the whole declare→review→gate→learn→observe loop is `docs/design/quality-loop.md`. `updex/public_metrics_contract_test.go` prevents the ACMM paths, the substantive signal contract, and the tuning reference from drifting apart.
 
 ## Architecture
 

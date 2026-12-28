@@ -9,9 +9,7 @@ import (
 
 // TestNoWorkflowRequestsACopilotReview pins ADR-0023: no workflow asks
 // Copilot to review a pull request. It looks for the reviewer's login and for
-// the @copilot name that `gh pr edit --add-reviewer` accepts. The
-// ai-fix-requested workflow assigns issues to another login,
-// copilot-swe-agent, and is not affected.
+// the @copilot name that `gh pr edit --add-reviewer` accepts.
 func TestNoWorkflowRequestsACopilotReview(t *testing.T) {
 	var files []string
 	for _, pattern := range []string{"../.github/workflows/*.yml", "../.github/workflows/*.yaml"} {
