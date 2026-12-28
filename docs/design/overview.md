@@ -1763,7 +1763,7 @@ The deb's maintainer scripts are `packaging/deb/postinst` and
 runs the hook (skipped under `-short`), compares the files byte for byte with
 the generator, pins their contract lines (also the bounded retry and that boot
 does not wait for the suite-switch unit), the `.goreleaser.yaml` hook order, the
-3 `nfpms.contents` destinations, the absence of other maintainer scripts and the CI
+3 `nfpms.contents` destinations and the CI
 steps, and runs `scripts/check-deb-units.sh` against a fake `dpkg-deb`.
 `make units-check` fails on any output line containing `updex-`, because
 `systemd-analyze verify` exits 0 for an unknown directive, and a missing
