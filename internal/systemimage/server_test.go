@@ -195,7 +195,8 @@ func TestUpgradeAuthorization(t *testing.T) {
 		{"failed auth service", ask, "org.varlink.service.PermissionDenied", errors.New("no bus"), true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := service{authorize: func(ctx context.Context, _ *varlinkpeer.Peer, action string, interactive bool) error {
+			var journal bytes.Buffer
+			s := service{journal: log.New(&journal, "", 0), authorize: func(ctx context.Context, _ *varlinkpeer.Peer, action string, interactive bool) error {
 				if tc.noIdentity || action != "org.frostyard.SystemImage.upgrade" || interactive != tc.interactive {
 					t.Errorf("polkit asked about %q, interactive %t", action, interactive)
 				}
@@ -214,6 +215,9 @@ func TestUpgradeAuthorization(t *testing.T) {
 			}
 			if err := c.end(t); err != nil {
 				t.Fatal(err)
+			}
+			if tc.err != nil && !strings.Contains(journal.String(), tc.err.Error()) {
+				t.Errorf("journal does not explain the refusal: %q", journal.String())
 			}
 		})
 	}
@@ -518,6 +522,38 @@ func TestStalledClientDoesNotBlockStagerOutput(t *testing.T) {
 	}
 	if _, err := os.Stat(drained); err != nil {
 		t.Fatalf("stager did not finish writing both streams: %v", err)
+	}
+}
+
+func TestServeDeniesNonRootUpgradeWithoutSystemBus(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root skips the polkit check")
+	}
+	if _, err := os.Lstat("/usr/libexec/bootc-update-stage"); !errors.Is(err, os.ErrNotExist) {
+		t.Skip("refusing to exercise the real stager if the authorization check regresses")
+	}
+	t.Setenv("DBUS_SYSTEM_BUS_ADDRESS", "unix:path="+filepath.Join(testutil.SocketDir(t), "missing"))
+
+	var journal bytes.Buffer
+	conn, server := testutil.UnixConnection(t)
+	c := &client{conn, bufio.NewReader(conn), make(chan error, 1)}
+	_ = conn.SetDeadline(time.Now().Add(wait))
+	ctx := t.Context()
+	go func() {
+		defer server.Close()
+		c.done <- Serve(ctx, server, log.New(&journal, "", 0))
+	}()
+	c.send(t, upgrade)
+	if got := c.read(t); got.Continues || got.Error != "org.varlink.service.PermissionDenied" {
+		t.Fatalf("reply = %+v, want PermissionDenied without progress", got)
+	}
+	if err := c.end(t); err != nil {
+		t.Fatal(err)
+	}
+	c.eof(t)
+	// PermissionDenied alone would also pass if identifying the peer failed.
+	if !strings.Contains(journal.String(), "cannot ask polkit:") {
+		t.Errorf("journal does not show that the polkit check failed: %q", journal.String())
 	}
 }
 

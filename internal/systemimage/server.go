@@ -238,8 +238,12 @@ func (s service) permit(ctx context.Context, conn *net.UnixConn, gone <-chan str
 		case <-question.Done():
 		}
 	}()
-	if err := s.authorize(question, peer, actionUpgrade, interactive); err != nil {
-		return err
+	err = s.authorize(question, peer, actionUpgrade, interactive)
+	if err == nil {
+		err = question.Err()
 	}
-	return question.Err()
+	if err != nil {
+		s.journal.Printf("system image upgrade not authorized: %v", err)
+	}
+	return err
 }

@@ -85,7 +85,7 @@ type Service struct {
 	// only when polkit allows the action. A nil field means the real polkit.
 	authorize func(ctx context.Context, p *varlinkpeer.Peer, action string, interactive bool) error
 	// identify returns the process at the other end. A nil field means
-	// identifyPeer.
+	// varlinkpeer.Identify.
 	identify func(conn *net.UnixConn) (*varlinkpeer.Peer, error)
 	// updateLimit and messageLimit replace updateTimeout and messageTimeout
 	// in tests.
@@ -128,7 +128,7 @@ func (s *Service) Serve(ctx context.Context, conn *net.UnixConn) error {
 	}
 	// systemd stops the service. The connection ends now, also when the
 	// operation waits for a command that hangs. A Close would not reach the client,
-	// because watchHangup has a second descriptor.
+	// because varlinkpeer.WatchHangup holds a second descriptor.
 	hangUp := func() {
 		_ = conn.CloseRead()
 		_ = conn.CloseWrite()

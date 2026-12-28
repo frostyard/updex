@@ -26,6 +26,8 @@ cmd/updex/units.go              hidden `units --output-dir` release command (wri
                                 the packaged timer and service; scripts/units.sh)
 cmd/updex/varlink.go            hidden `varlink-server` command (one Varlink
                                 connection from systemd; ADR-0025)
+cmd/updex/system_image.go       hidden `system-image-server` command (one
+                                accepted connection for the snosi stager; ADR-0027)
 cmd/updex/client.go             CLI → SDK client factory
 
 updex/                          Public SDK (Client + methods)
@@ -1508,8 +1510,9 @@ snosi's timer must use the same stager and `/run/snosi` lock.
 
 The command handles one direct `org.frostyard.SystemImage.Upgrade` call per
 connection. snosi supplies the socket, service, policy and client contract;
-updex does not install them. The service does not time out the stager or
-stop it when the client leaves after start.
+updex does not install them. The journal records why a polkit check did not
+authorize the call. The service does not time out the stager or stop it when
+the client leaves after start.
 
 ## CLI Commands
 
