@@ -1757,9 +1757,9 @@ The packaged modes of the completions and man page are in the
 the package does not enable these units (see
 [Auto-update daemon](#auto-update-daemon)). It does start
 `updex-varlink.socket` at boot, with a link in `sockets.target.wants`
-(`updex/varlink_packaging_contract_test.go`), and the deb's maintainer scripts,
-`packaging/deb/postinst` and `packaging/deb/prerm`, start it on a running
-system and stop it on removal (`updex/deb_postinst_contract_test.go`). `updex/units_hook_contract_test.go`
+(`updex/varlink_packaging_contract_test.go`).
+The deb's maintainer scripts are `packaging/deb/postinst` and
+`packaging/deb/prerm` (`updex/deb_postinst_contract_test.go`). `updex/units_hook_contract_test.go`
 runs the hook (skipped under `-short`), compares the files byte for byte with
 the generator, pins their contract lines (also the bounded retry and that boot
 does not wait for the suite-switch unit), the `.goreleaser.yaml` hook order, the
