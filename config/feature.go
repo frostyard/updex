@@ -40,6 +40,8 @@ func LoadFeaturesIn(customPath string, roots []string) ([]*Feature, error) {
 // legacy default search paths (/etc/sysupdate.d, /run/sysupdate.d, ...). It
 // does not discover named components; see LoadAllFeatures and
 // LoadComponentFeatures for that.
+//
+// Deprecated: Use LoadFeaturesIn with explicit roots.
 func LoadFeatures(customPath string) ([]*Feature, error) {
 	return LoadFeaturesIn(customPath, SearchRoots)
 }
@@ -54,6 +56,8 @@ func LoadComponentFeaturesIn(name string, roots []string) ([]*Feature, error) {
 // LoadComponentFeatures loads .feature files for a single named component,
 // following its own /etc > /run > /usr/local/lib > /usr/lib precedence (see
 // ComponentSearchPaths). Pass "" for the legacy default component.
+//
+// Deprecated: Use LoadComponentFeaturesIn with explicit roots.
 func LoadComponentFeatures(name string) ([]*Feature, error) {
 	return LoadComponentFeaturesIn(name, SearchRoots)
 }

@@ -435,6 +435,8 @@ func formatBool(b bool) string {
 // unless repo.AllowUnsigned is set, in which case it is re-emitted as a
 // canonical Verify=yes|no. Other content, including %w/%a specifiers, is
 // preserved byte-for-byte.
+//
+// Deprecated: Use RenderTransferTo with an explicit staging directory.
 func RenderTransfer(conf []byte, repo Repo, name string) ([]byte, error) {
 	return RenderTransferTo(conf, repo, name, TargetPath)
 }

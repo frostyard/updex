@@ -136,6 +136,8 @@ func LoadComponentTransfersIn(name string, roots, osReleasePaths []string) ([]*T
 // following its own /etc > /run > /usr/local/lib > /usr/lib precedence (see
 // ComponentSearchPaths). Pass "" for the legacy default component. It does
 // not filter non-sysext transfers; see FilterSysextTransfers.
+//
+// Deprecated: Use LoadComponentTransfersIn with explicit roots and os-release paths.
 func LoadComponentTransfers(name string) ([]*Transfer, error) {
 	return LoadComponentTransfersIn(name, SearchRoots, OSReleasePaths)
 }
@@ -214,6 +216,8 @@ func LoadAllTransfersIn(customPath string, roots, osReleasePaths []string) ([]*T
 // component beats the legacy default directory, and among colliding
 // components the alphabetically last one wins — and the collision is
 // reported as a warning string rather than an error.
+//
+// Deprecated: Use LoadAllTransfersIn with explicit roots and os-release paths.
 func LoadAllTransfers(customPath string) ([]*Transfer, []string, error) {
 	return LoadAllTransfersIn(customPath, SearchRoots, OSReleasePaths)
 }

@@ -145,6 +145,8 @@ func CachedListIn(ctx context.Context, client *http.Client, repo Repo, opts Cach
 // Stale set so callers can warn. Cache reads and writes are best-effort:
 // corrupt entries are treated as misses and write failures are reported
 // via CacheResult.WriteErr rather than failing the list operation.
+//
+// Deprecated: Use CachedListIn with an explicit cache directory.
 func CachedList(ctx context.Context, client *http.Client, repo Repo, opts CachedListOptions) ([]string, CacheResult, error) {
 	return CachedListIn(ctx, client, repo, opts, CacheDir)
 }

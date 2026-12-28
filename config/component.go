@@ -49,6 +49,8 @@ func ComponentSearchPathsIn(name string, roots []string) []string {
 // ComponentSearchPaths returns the systemd-style search-path directories for
 // a component, in priority order (earlier entries win). Pass "" for the
 // legacy default component (/etc/sysupdate.d, /run/sysupdate.d, ...).
+//
+// Deprecated: Use ComponentSearchPathsIn with explicit roots.
 func ComponentSearchPaths(name string) []string {
 	return ComponentSearchPathsIn(name, SearchRoots)
 }
@@ -66,6 +68,8 @@ func EtcComponentDirIn(name string, roots []string) string {
 // the legacy default component (/etc/sysupdate.d). The highest-priority
 // search root is used so tests that override SearchRoots exercise real
 // writes; in production that root is /etc.
+//
+// Deprecated: Use EtcComponentDirIn with explicit roots.
 func EtcComponentDir(name string) string {
 	return EtcComponentDirIn(name, SearchRoots)
 }
@@ -128,6 +132,8 @@ func SearchRootIndexIn(path string, roots []string) (int, bool) {
 // nested root is preferred over one that merely shares a prefix. Callers
 // use the index rather than the directory string because SearchRoots is
 // overridden with temporary directories in tests.
+//
+// Deprecated: Use SearchRootIndexIn with explicit roots.
 func SearchRootIndex(path string) (int, bool) {
 	return SearchRootIndexIn(path, SearchRoots)
 }
@@ -193,6 +199,8 @@ func DiscoverComponentsIn(roots []string) ([]Component, error) {
 // include the legacy default component (plain sysupdate.d); use
 // ComponentSearchPaths("") for that. Directory names that don't match the
 // component charset (see parseComponentDirName) are ignored.
+//
+// Deprecated: Use DiscoverComponentsIn with explicit roots.
 func DiscoverComponents() ([]Component, error) {
 	return DiscoverComponentsIn(SearchRoots)
 }

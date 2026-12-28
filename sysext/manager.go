@@ -186,6 +186,8 @@ func targetDirAt(t *config.Transfer, defaultDir string) string {
 
 // GetInstalledVersions returns the list of installed versions for a transfer config
 // Also returns the current version (pointed to by symlink or newest)
+//
+// Deprecated: Use GetInstalledVersionsAt with an explicit fallback directory.
 func GetInstalledVersions(t *config.Transfer) ([]string, string, error) {
 	return GetInstalledVersionsAt(t, SysextDir)
 }
@@ -247,6 +249,8 @@ func GetInstalledVersionsAt(t *config.Transfer, defaultDir string) ([]string, st
 // GetActiveVersion returns the version currently active in systemd-sysext.
 // It checks the legacy current symlink, the merged-state metadata under the
 // production hierarchies, and the production runtime image search directory.
+//
+// Deprecated: Use GetActiveVersionWith with explicit ActiveStatePaths.
 func GetActiveVersion(t *config.Transfer) (string, error) {
 	return GetActiveVersionWith(t, ActiveStatePaths{
 		DefaultDir:       SysextDir,
@@ -566,6 +570,9 @@ func PlanVacuumWithReport(t *config.Transfer, activeVersion string, p VacuumPath
 }
 
 // Vacuum removes old versions according to InstancesMax
+//
+// Deprecated: Use VacuumWith with explicit VacuumPaths to protect the
+// linked and merged versions.
 func Vacuum(t *config.Transfer) error {
 	return VacuumAt(t, SysextDir)
 }
@@ -579,6 +586,9 @@ func VacuumAt(t *config.Transfer, defaultDir string) error {
 }
 
 // VacuumWithDetails removes old versions and returns what was removed/kept
+//
+// Deprecated: Use VacuumWith with explicit VacuumPaths to protect the
+// linked and merged versions.
 func VacuumWithDetails(t *config.Transfer) (removed []string, kept []string, err error) {
 	return vacuumWithDetailsAt(t, SysextDir)
 }
@@ -1075,6 +1085,8 @@ func installedVersionFilesAt(t *config.Transfer, defaultDir string) ([]versionFi
 }
 
 // RemoveLegacyCurrentSymlink removes the staging CurrentSymlink if one is configured.
+//
+// Deprecated: Use RemoveLegacyCurrentSymlinkAt with an explicit fallback directory.
 func RemoveLegacyCurrentSymlink(t *config.Transfer) error {
 	return RemoveLegacyCurrentSymlinkAt(t, SysextDir)
 }
@@ -1366,6 +1378,8 @@ func UnlinkFromSysext(t *config.Transfer) error {
 
 // RemoveAllVersions removes all versions of a component from the target directory
 // and removes the current symlink if it exists. Returns the list of removed files.
+//
+// Deprecated: Use RemoveAllVersionsAt with an explicit fallback directory.
 func RemoveAllVersions(t *config.Transfer) ([]string, error) {
 	return RemoveAllVersionsAt(t, SysextDir)
 }

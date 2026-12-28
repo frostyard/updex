@@ -125,6 +125,8 @@ func LoadRepoFrom(configRoots []string, name string) (Repo, error) {
 // LoadRepos loads all configured catalog repos from ConfigRoots, earlier
 // roots winning per filename, sorted by name. It returns ErrNoCatalogs when
 // no .catalog file exists anywhere.
+//
+// Deprecated: Use LoadReposFrom with explicit catalog roots.
 func LoadRepos() ([]Repo, error) {
 	return LoadReposFrom(ConfigRoots)
 }
