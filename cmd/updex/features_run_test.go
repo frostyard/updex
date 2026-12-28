@@ -154,9 +154,8 @@ func TestRunFeaturesUpdate_ThreadsDryRun(t *testing.T) {
 
 // TestRunFeaturesCheck_JSONErrorPathEmitsArray verifies that on the error path
 // (here: --definitions combined with --component, which fails loadDomain), the
-// --json output on stdout is `[]`, never `null`. The command still returns a
-// non-zero error. Regression guard for the null-vs-array contract that broke
-// pilothouse.
+// --json output on stdout is `[]`, never `null`. The command still returns
+// an error.
 func TestRunFeaturesCheck_JSONErrorPathEmitsArray(t *testing.T) {
 	oldDefinitions, oldComponent, oldJSONOutput := definitions, featureComponent, clix.JSONOutput
 	t.Cleanup(func() {

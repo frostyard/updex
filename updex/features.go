@@ -1042,8 +1042,8 @@ func (c *Client) updateFeatures(ctx context.Context, opts UpdateFeaturesOptions,
 	}
 
 	// Initialize as a non-nil slice so empty results serialize as JSON `[]`
-	// rather than `null`. Consumers (pilothouse, snosi scripts) that parse
-	// the CLI's `--json` output depend on an array being present.
+	// rather than `null`. Programs that parse the CLI's `--json` output
+	// can rely on an array being present.
 	allResults := make([]UpdateFeaturesResult, 0)
 	var hasErrors bool
 	var ownTransfers []*config.Transfer // transfers of the enabled features this run updates
