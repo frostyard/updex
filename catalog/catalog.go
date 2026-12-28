@@ -144,7 +144,7 @@ type contentsEntry struct {
 // known non-sysext directories, sorted. When the GITHUB_TOKEN environment
 // variable is set it is sent as a bearer token to the public GitHub API
 // origin to raise the API rate limit.
-// List always fetches live; see CachedList for the TTL+ETag cached variant.
+// List always fetches live; see CachedListIn for the TTL+ETag cached variant.
 func List(ctx context.Context, client *http.Client, repo Repo) ([]string, error) {
 	names, _, _, err := fetchList(ctx, client, repo, "")
 	return names, err
@@ -261,9 +261,14 @@ func FetchConf(ctx context.Context, client *http.Client, repo Repo, name string)
 }
 
 // RenderTransferTo turns a catalog-published .conf into the .transfer content
-// updex writes to a component directory. It behaves like RenderTransfer but
-// uses the given targetPath instead of the package-global TargetPath.
-// This is the explicit-path variant used by SDK internals.
+// updex writes to a component directory. It prepends the GeneratedMarker
+// ownership header and injects Features=<name> to tie the transfer to its
+// generated feature. It validates and rewrites security-sensitive fields:
+// the source stays under the configured catalog, and the target is a regular
+// 0644 file under targetPath. The catalog's Verify= is dropped unless
+// repo.AllowUnsigned is set, in which case it is re-emitted as a canonical
+// Verify=yes|no. Other content, including %w/%a specifiers, is preserved
+// byte-for-byte.
 func RenderTransferTo(conf []byte, repo Repo, name string, targetPath string) ([]byte, error) {
 	cfg, err := ini.Load(conf)
 	if err != nil {
@@ -426,15 +431,9 @@ func formatBool(b bool) string {
 	return "no"
 }
 
-// RenderTransfer turns a catalog-published .conf into the .transfer content
-// updex writes to a component directory. It prepends the GeneratedMarker
-// ownership header, injects Features=<name> so the transfer is tied to its
-// generated feature. Security-sensitive fields are validated and rewritten:
-// the source stays under the configured catalog, and the target is a regular
-// 0644 file under /var/lib/extensions.d. The catalog's Verify= is dropped
-// unless repo.AllowUnsigned is set, in which case it is re-emitted as a
-// canonical Verify=yes|no. Other content, including %w/%a specifiers, is
-// preserved byte-for-byte.
+// RenderTransfer calls RenderTransferTo with the package-level TargetPath.
+//
+// Deprecated: Use RenderTransferTo with an explicit staging directory.
 func RenderTransfer(conf []byte, repo Repo, name string) ([]byte, error) {
 	return RenderTransferTo(conf, repo, name, TargetPath)
 }

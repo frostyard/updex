@@ -2206,9 +2206,8 @@ func TestCheckFeatures_NoSysextLinkFallsBackToStaging(t *testing.T) {
 
 // TestCheckFeatures_EmptyResultsSerializeAsArray verifies that when there are
 // no enabled features (or no qualifying results), CheckFeatures returns a
-// non-nil slice that JSON-marshals to `[]` rather than `null`. Consumers such
-// as pilothouse and snosi scripts parse the CLI `--json` output and previously
-// broke on a top-level `null`. See docs in features.go.
+// non-nil slice that JSON-marshals to `[]` rather than `null`. The CLI
+// `--json` output must be an array even when there are no results.
 func TestCheckFeatures_EmptyResultsSerializeAsArray(t *testing.T) {
 	configDir := t.TempDir() // empty: no .feature/.transfer files
 

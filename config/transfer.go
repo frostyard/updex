@@ -119,29 +119,33 @@ func LoadTransfersIn(customPath string, roots, osReleasePaths []string) ([]*Tran
 
 // LoadTransfers loads all .transfer files from the specified directory or
 // the legacy default search paths (/etc/sysupdate.d, /run/sysupdate.d, ...).
-// It does not discover named components or filter non-sysext transfers; see
-// LoadAllTransfers and LoadComponentTransfers for that.
+// It does not discover named components or filter non-sysext transfers. Use
+// LoadAllTransfersIn for the sysexts across all components, or
+// LoadComponentTransfersIn to load one component without filtering.
 func LoadTransfers(customPath string) ([]*Transfer, error) {
 	return LoadTransfersIn(customPath, SearchRoots, OSReleasePaths)
 }
 
 // LoadComponentTransfersIn loads .transfer files for a single named component
-// using the given roots. This is the explicit-roots variant of
-// LoadComponentTransfers.
+// using the given definition roots and os-release paths. Pass "" for the
+// legacy default component. It does not filter non-sysext transfers.
 func LoadComponentTransfersIn(name string, roots, osReleasePaths []string) ([]*Transfer, error) {
 	return loadTransfersFromPaths(ComponentSearchPathsIn(name, roots), osReleasePaths)
 }
 
 // LoadComponentTransfers loads .transfer files for a single named component,
 // following its own /etc > /run > /usr/local/lib > /usr/lib precedence (see
-// ComponentSearchPaths). Pass "" for the legacy default component. It does
+// ComponentSearchPathsIn). Pass "" for the legacy default component. It does
 // not filter non-sysext transfers; see FilterSysextTransfers.
+//
+// Deprecated: Use LoadComponentTransfersIn with explicit roots and os-release paths.
 func LoadComponentTransfers(name string) ([]*Transfer, error) {
 	return LoadComponentTransfersIn(name, SearchRoots, OSReleasePaths)
 }
 
 // LoadAllTransfersIn loads the transfer domain updex operates on by default
-// using the given roots. This is the explicit-roots variant of LoadAllTransfers.
+// using the given definition roots and os-release paths. It keeps only
+// sysext-shaped transfers. A non-empty customPath bypasses component discovery.
 func LoadAllTransfersIn(customPath string, roots, osReleasePaths []string) ([]*Transfer, []string, error) {
 	if customPath != "" {
 		t, err := LoadTransfersIn(customPath, roots, osReleasePaths)
@@ -202,7 +206,7 @@ func LoadAllTransfersIn(customPath string, roots, osReleasePaths []string) ([]*T
 
 // LoadAllTransfers loads the transfer domain updex operates on by default:
 // the union of the legacy default sysupdate.d directory and every
-// discovered named component (see DiscoverComponents), keeping only
+// discovered named component (see DiscoverComponentsIn), keeping only
 // sysext-shaped transfers (see FilterSysextTransfers). If customPath is
 // non-empty, component discovery is bypassed entirely and this behaves like
 // LoadTransfers(customPath) with the sysext filter applied, matching the
@@ -214,6 +218,8 @@ func LoadAllTransfersIn(customPath string, roots, osReleasePaths []string) ([]*T
 // component beats the legacy default directory, and among colliding
 // components the alphabetically last one wins — and the collision is
 // reported as a warning string rather than an error.
+//
+// Deprecated: Use LoadAllTransfersIn with explicit roots and os-release paths.
 func LoadAllTransfers(customPath string) ([]*Transfer, []string, error) {
 	return LoadAllTransfersIn(customPath, SearchRoots, OSReleasePaths)
 }
@@ -634,7 +640,7 @@ func readFileOneLine(path string) string {
 }
 
 // OSReleasePaths are the os-release files consulted for %-specifier
-// expansion and ImageName, in order; the first readable one wins.
+// expansion and OS image naming, in order; the first readable one wins.
 // SDK callers should inject paths via updex.RuntimePaths rather than
 // mutating this variable; it remains for compatibility wrappers and tests
 // that have not yet migrated.
@@ -642,7 +648,8 @@ var OSReleasePaths = []string{"/etc/os-release", "/usr/lib/os-release"}
 
 // ImageNameFrom returns an identifier for the OS image this system runs,
 // reading from the given os-release paths (first readable one wins).
-// This is the explicit-paths variant of ImageName.
+// It returns the first non-empty value of VARIANT_ID, IMAGE_ID, and ID,
+// in that order, or "" if none is set.
 func ImageNameFrom(paths []string) string {
 	osRelease := readOSReleaseFrom(paths)
 	for _, key := range []string{"VARIANT_ID", "IMAGE_ID", "ID"} {
@@ -657,6 +664,8 @@ func ImageNameFrom(paths []string) string {
 // preferring VARIANT_ID (set by ublue-os images and Fedora variants),
 // then IMAGE_ID (set by frostyard/snosi images), then ID as a last
 // resort. It returns "" when os-release provides none of them.
+//
+// Deprecated: Use ImageNameFrom with explicit os-release paths.
 func ImageName() string {
 	return ImageNameFrom(OSReleasePaths)
 }

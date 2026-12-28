@@ -35,14 +35,13 @@ var ConfigRoots = []string{
 	"/usr/lib/updex/catalogs.d",
 }
 
-// ErrNoCatalogs is returned by LoadRepos when no *.catalog files exist in
-// any ConfigRoots directory, so callers can print setup guidance.
+// ErrNoCatalogs is returned by LoadReposFrom when none of the supplied
+// roots contains a .catalog file, so callers can print setup guidance.
 var ErrNoCatalogs = errors.New("no catalogs configured")
 
 // LoadReposFrom loads all configured catalog repos from the given configRoots,
 // earlier roots winning per filename, sorted by name. It returns ErrNoCatalogs
-// when no .catalog file exists anywhere. This is the explicit-roots variant of
-// LoadRepos.
+// when no .catalog file exists under the supplied roots.
 func LoadReposFrom(configRoots []string) ([]Repo, error) {
 	files := make(map[string]string) // name -> path, first root wins
 
@@ -125,6 +124,8 @@ func LoadRepoFrom(configRoots []string, name string) (Repo, error) {
 // LoadRepos loads all configured catalog repos from ConfigRoots, earlier
 // roots winning per filename, sorted by name. It returns ErrNoCatalogs when
 // no .catalog file exists anywhere.
+//
+// Deprecated: Use LoadReposFrom with explicit catalog roots.
 func LoadRepos() ([]Repo, error) {
 	return LoadReposFrom(ConfigRoots)
 }
