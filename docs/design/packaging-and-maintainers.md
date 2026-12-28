@@ -180,7 +180,7 @@ The `frostyard-updex` package ships the auto-update timer and service
 - `/usr/lib/systemd/system/updex-update.timer`
 - `/usr/lib/systemd/system/updex-update.service`
 
-Both are mode 0644 and **disabled**: no maintainer script of the package
+Both are mode 0644 and **not enabled**: no maintainer script of the package
 enables or starts them. The service runs
 `/usr/bin/updex features update --no-refresh` as a sandboxed `oneshot`, after
 `network-online.target`, only on AC power (`ConditionACPower=true`), with
