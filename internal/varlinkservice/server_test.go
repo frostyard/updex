@@ -11,14 +11,14 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/frostyard/std/reporter"
 	"github.com/frostyard/updex/v2/internal/fault"
+	"github.com/frostyard/updex/v2/internal/testutil"
+	"github.com/frostyard/updex/v2/internal/varlinkpeer"
 	"github.com/frostyard/updex/v2/sysext"
 	"github.com/frostyard/updex/v2/updex"
 )
@@ -27,38 +27,6 @@ const updateCall = `{"method":"org.frostyard.Updex.UpdateFeatures","parameters":
 
 // waitLimit only ends a test that hangs.
 const waitLimit = 20 * time.Second
-
-// socketDir returns a directory for sockets. Its path is short and plain: a
-// socket address has room for 108 bytes, and t.TempDir() contains the test name.
-func socketDir(t *testing.T) string {
-	t.Helper()
-	dir, err := os.MkdirTemp("", "varlink")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	return dir
-}
-
-// socketPair returns both ends of an accepted unix connection.
-func socketPair(t *testing.T) (client, server *net.UnixConn) {
-	t.Helper()
-	listener, err := net.Listen("unix", filepath.Join(socketDir(t), "s"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = listener.Close() }()
-	c, err := net.Dial("unix", listener.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	s, err := listener.Accept()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = c.Close(); _ = s.Close() })
-	return c.(*net.UnixConn), s.(*net.UnixConn)
-}
 
 type testClient struct {
 	t    *testing.T
@@ -72,11 +40,11 @@ type testClient struct {
 // fails it. The caller is user 1000 unless the test identifies another one.
 func serve(t *testing.T, ctx context.Context, s *Service) *testClient {
 	t.Helper()
-	client, server := socketPair(t)
+	client, server := testutil.UnixConnection(t)
 	c := &testClient{t: t, conn: client, in: bufio.NewReader(client), done: make(chan error, 1), log: &bytes.Buffer{}}
 	s.Log = log.New(c.log, "", 0)
 	if s.identify == nil {
-		s.identify = func(*net.UnixConn) (*peer, error) { return &peer{pidfd: -1, pid: 42, uid: 1000}, nil }
+		s.identify = func(*net.UnixConn) (*varlinkpeer.Peer, error) { return &varlinkpeer.Peer{PID: 42, UID: 1000}, nil }
 	}
 	if s.Update == nil {
 		s.Update = func(context.Context) ([]updex.UpdateFeaturesResult, error) {
@@ -139,25 +107,25 @@ func (c *testClient) wait() error {
 	}
 }
 
-func allow(context.Context, *peer, string, bool) error { return nil }
+func allow(context.Context, *varlinkpeer.Peer, string, bool) error { return nil }
 
 func TestUpdateIsRefusedWithoutPermission(t *testing.T) {
-	answer := func(err error) func(context.Context, *peer, string, bool) error {
-		return func(context.Context, *peer, string, bool) error { return err }
+	answer := func(err error) func(context.Context, *varlinkpeer.Peer, string, bool) error {
+		return func(context.Context, *varlinkpeer.Peer, string, bool) error { return err }
 	}
 	tests := []struct {
 		name      string
-		authorize func(context.Context, *peer, string, bool) error
-		identify  func(*net.UnixConn) (*peer, error)
+		authorize func(context.Context, *varlinkpeer.Peer, string, bool) error
+		identify  func(*net.UnixConn) (*varlinkpeer.Peer, error)
 		want      string
 	}{
-		{name: "denied", authorize: answer(errDenied), want: "org.varlink.service.PermissionDenied"},
-		{name: "password needed", authorize: answer(errNeedsInteraction), want: "io.systemd.InteractiveAuthenticationRequired"},
+		{name: "denied", authorize: answer(varlinkpeer.ErrDenied), want: "org.varlink.service.PermissionDenied"},
+		{name: "password needed", authorize: answer(varlinkpeer.ErrNeedsInteraction), want: "io.systemd.InteractiveAuthenticationRequired"},
 		{name: "polkit cannot be asked", authorize: answer(errors.New("no bus")), want: "org.varlink.service.PermissionDenied"},
 		{
 			name:      "caller not identified",
 			authorize: allow,
-			identify:  func(*net.UnixConn) (*peer, error) { return nil, errors.New("no pidfd") },
+			identify:  func(*net.UnixConn) (*varlinkpeer.Peer, error) { return nil, errors.New("no pidfd") },
 			want:      "org.varlink.service.PermissionDenied",
 		},
 	}
@@ -181,10 +149,10 @@ func TestUpdateIsRefusedWithoutPermission(t *testing.T) {
 
 func TestRootIsNotAsked(t *testing.T) {
 	c := serve(t, t.Context(), &Service{
-		identify: func(*net.UnixConn) (*peer, error) { return &peer{pidfd: -1, uid: 0}, nil },
-		authorize: func(context.Context, *peer, string, bool) error {
+		identify: func(*net.UnixConn) (*varlinkpeer.Peer, error) { return &varlinkpeer.Peer{UID: 0}, nil },
+		authorize: func(context.Context, *varlinkpeer.Peer, string, bool) error {
 			t.Error("polkit was asked about root")
-			return errDenied
+			return varlinkpeer.ErrDenied
 		},
 		Update: func(context.Context) ([]updex.UpdateFeaturesResult, error) { return nil, nil },
 	})
@@ -204,9 +172,9 @@ func TestInteractionIsOffUnlessTheCallAllowsIt(t *testing.T) {
 	} {
 		t.Run(parameters, func(t *testing.T) {
 			got := make(chan bool, 1)
-			c := serve(t, t.Context(), &Service{authorize: func(_ context.Context, _ *peer, _ string, interactive bool) error {
+			c := serve(t, t.Context(), &Service{authorize: func(_ context.Context, _ *varlinkpeer.Peer, _ string, interactive bool) error {
 				got <- interactive
-				return errDenied
+				return varlinkpeer.ErrDenied
 			}})
 			c.send(`{"method":"org.frostyard.Updex.UpdateFeatures"` + parameters + `}`)
 			c.receive()
@@ -474,7 +442,7 @@ func TestClientLeavesTogetherWithThePermission(t *testing.T) {
 	for range 200 {
 		var c *testClient
 		ready := make(chan struct{})
-		c = serve(t, t.Context(), &Service{authorize: func(context.Context, *peer, string, bool) error {
+		c = serve(t, t.Context(), &Service{authorize: func(context.Context, *varlinkpeer.Peer, string, bool) error {
 			<-ready
 			_ = c.conn.Close()
 			return nil
@@ -492,7 +460,7 @@ func TestClientLeavesTogetherWithThePermission(t *testing.T) {
 
 func TestClientLeavesWhileThePasswordQuestionIsOpen(t *testing.T) {
 	asked, cancelled := make(chan struct{}), make(chan struct{})
-	c := serve(t, t.Context(), &Service{authorize: func(ctx context.Context, _ *peer, _ string, _ bool) error {
+	c := serve(t, t.Context(), &Service{authorize: func(ctx context.Context, _ *varlinkpeer.Peer, _ string, _ bool) error {
 		close(asked)
 		select {
 		case <-ctx.Done():
@@ -518,7 +486,7 @@ func TestClientLeavesWhileThePasswordQuestionIsOpen(t *testing.T) {
 // A person can answer in the same moment in which the client goes away.
 func TestClientLeavesBeforeTheAnswerArrives(t *testing.T) {
 	asked, answer := make(chan struct{}), make(chan struct{})
-	c := serve(t, t.Context(), &Service{authorize: func(ctx context.Context, _ *peer, _ string, _ bool) error {
+	c := serve(t, t.Context(), &Service{authorize: func(ctx context.Context, _ *varlinkpeer.Peer, _ string, _ bool) error {
 		close(asked)
 		<-ctx.Done()
 		<-answer
@@ -564,7 +532,7 @@ func TestStartedUpdateFinishesWithoutTheClient(t *testing.T) {
 // A client may end its sending side and still wait for the reply.
 func TestClientThatOnlyStopsSendingGetsTheReply(t *testing.T) {
 	c := serve(t, t.Context(), &Service{
-		authorize: func(ctx context.Context, _ *peer, _ string, _ bool) error {
+		authorize: func(ctx context.Context, _ *varlinkpeer.Peer, _ string, _ bool) error {
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
@@ -585,7 +553,7 @@ func TestClientThatOnlyStopsSendingGetsTheReply(t *testing.T) {
 
 func TestTheTimeLimitStartsAfterPermission(t *testing.T) {
 	c := serve(t, t.Context(), &Service{
-		authorize: func(ctx context.Context, _ *peer, _ string, _ bool) error {
+		authorize: func(ctx context.Context, _ *varlinkpeer.Peer, _ string, _ bool) error {
 			if deadline, ok := ctx.Deadline(); ok {
 				t.Errorf("the password question has a time limit: %v", deadline)
 			}
@@ -614,7 +582,7 @@ func TestStopEndsAnIdleServiceAndAnOpenQuestion(t *testing.T) {
 	})
 	t.Run("question open", func(t *testing.T) {
 		ctx, stop := context.WithCancel(t.Context())
-		c := serve(t, ctx, &Service{authorize: func(ctx context.Context, _ *peer, _ string, _ bool) error {
+		c := serve(t, ctx, &Service{authorize: func(ctx context.Context, _ *varlinkpeer.Peer, _ string, _ bool) error {
 			stop()
 			<-ctx.Done()
 			return ctx.Err()
@@ -668,9 +636,9 @@ func TestInvalidCalls(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			c := serve(t, t.Context(), &Service{authorize: func(context.Context, *peer, string, bool) error {
+			c := serve(t, t.Context(), &Service{authorize: func(context.Context, *varlinkpeer.Peer, string, bool) error {
 				t.Error("polkit was asked")
-				return errDenied
+				return varlinkpeer.ErrDenied
 			}})
 			c.send(test.call)
 			if name, parameters := c.receive(); name != test.wantError || parameters != test.wantParameters {

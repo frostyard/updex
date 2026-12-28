@@ -223,8 +223,9 @@ The package and file map, data flows and design rationale are in
 - `imagecompat/` — minimum image version; no CLI imports, the image is untrusted input
 - `internal/` — `dirmode` (every system directory updex creates as root uses
   `dirmode.MkdirAll`; the per-user catalog list cache does not), `fault` (error
-  classes), `varlinkservice` (the Varlink interface and its polkit check),
-  `retry`, `httpclient`, `testutil`
+  classes), `varlinkservice` (the extension Varlink interface),
+  `varlinkpeer` (kernel peer identity and polkit), `systemimage` (snosi stager
+  service), `retry`, `httpclient`, `testutil`
 - `packaging/` — the Varlink units and the polkit policy
 - `tests/e2e/`, `docs/`, `scripts/`
 
@@ -243,7 +244,8 @@ need `dump.erofs` (erofs-utils >= 1.8.5) at run time. The dependency table:
 
 `features list|enable|disable|update|check|rollback`, `components`,
 `daemon enable|disable|status`, `catalog list|search|add|remove`, and the
-hidden commands `units` (release) and `varlink-server` (run by systemd).
+hidden commands `units` (release), `varlink-server` (extensions), and
+`system-image-server` (snosi integration).
 Behavior, flags, JSON and exit statuses are in the
 [CLI reference](docs/specs/cli-reference.md).
 

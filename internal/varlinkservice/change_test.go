@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/frostyard/updex/v2/internal/testutil"
+	"github.com/frostyard/updex/v2/internal/varlinkpeer"
 	"github.com/frostyard/updex/v2/sysext"
 	"github.com/frostyard/updex/v2/updex"
 )
@@ -37,14 +38,14 @@ func TestUpdatesAndChangesAreAllowedSeparately(t *testing.T) {
 		t.Run(allowed, func(t *testing.T) {
 			var ran []string
 			c := serve(t, t.Context(), &Service{
-				authorize: func(_ context.Context, _ *peer, action string, interactive bool) error {
+				authorize: func(_ context.Context, _ *varlinkpeer.Peer, action string, interactive bool) error {
 					if !interactive {
 						t.Error("the call allows a question, but polkit is told not to ask")
 					}
 					if action == allowed {
 						return nil
 					}
-					return errDenied
+					return varlinkpeer.ErrDenied
 				},
 				Update: func(context.Context) ([]updex.UpdateFeaturesResult, error) {
 					ran = append(ran, "update")
@@ -113,13 +114,13 @@ func TestChangeOptions(t *testing.T) {
 
 func TestARefusedChangeDoesNothing(t *testing.T) {
 	for answer, want := range map[error]string{
-		errDenied:            errPermissionDenied,
-		errNeedsInteraction:  errInteractionRequired,
-		errors.New("no bus"): errPermissionDenied,
+		varlinkpeer.ErrDenied:           errPermissionDenied,
+		varlinkpeer.ErrNeedsInteraction: errInteractionRequired,
+		errors.New("no bus"):            errPermissionDenied,
 	} {
 		for _, method := range []string{"EnableFeature", "DisableFeature"} {
 			// serve fails the test when the change runs.
-			c := serve(t, t.Context(), &Service{authorize: func(context.Context, *peer, string, bool) error { return answer }})
+			c := serve(t, t.Context(), &Service{authorize: func(context.Context, *varlinkpeer.Peer, string, bool) error { return answer }})
 			c.send(changeCall(method, `,"now":true`))
 			if name, parameters := c.receive(); name != want || parameters != "{}" {
 				t.Errorf("%s, %v: reply = %s %s, want %s {}", method, answer, name, parameters, want)
@@ -170,7 +171,7 @@ func (h *limitHost) change(method, options string) (errorName string, reply chan
 	questions := 0
 	c := serve(h.t, h.t.Context(), &Service{
 		updateLimit: testLimit,
-		authorize: func(context.Context, *peer, string, bool) error {
+		authorize: func(context.Context, *varlinkpeer.Peer, string, bool) error {
 			questions++
 			return nil
 		},
@@ -537,7 +538,7 @@ func TestAStartedChangeFinishesWithoutTheClient(t *testing.T) {
 func TestClientLeavesWhileAChangeIsNotYetAllowed(t *testing.T) {
 	for _, method := range []string{"EnableFeature", "DisableFeature"} {
 		asked := make(chan struct{})
-		c := serve(t, t.Context(), &Service{authorize: func(ctx context.Context, _ *peer, _ string, _ bool) error {
+		c := serve(t, t.Context(), &Service{authorize: func(ctx context.Context, _ *varlinkpeer.Peer, _ string, _ bool) error {
 			close(asked)
 			<-ctx.Done()
 			return nil // the answer comes in the same moment

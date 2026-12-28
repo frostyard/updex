@@ -133,6 +133,8 @@ frostyard/core, see [org-adrs.md](org-adrs.md).
 - [ADR-0026](adr/0026-enable-and-disable-features-over-varlink.md) — the service
   also enables and disables a feature, with a polkit action of its own; amends
   ADR-0025
+- [ADR-0027](adr/0027-run-the-system-image-stager-over-varlink.md) — wrap the
+  snosi stager in a separate socket-activated command
 
 ### Design
 

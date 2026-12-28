@@ -17,6 +17,8 @@ import (
 // listenFD is the first descriptor that systemd passes (sd_listen_fds(3)).
 const listenFD = 3
 
+var errNotSocketActivated = errors.New("missing systemd socket activation")
+
 // newVarlinkServerCmd returns the hidden command that updex-varlink@.service
 // runs for each connection to the Varlink socket (ADR-0025). The global flags
 // have no effect on it.
@@ -28,6 +30,9 @@ func newVarlinkServerCmd() *cobra.Command {
 		Args:   cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			conn, err := activatedConnection(listenFD)
+			if errors.Is(err, errNotSocketActivated) {
+				return errors.New("varlink-server is started by updex-varlink.socket, not by hand")
+			}
 			if err != nil {
 				return err
 			}
@@ -73,7 +78,7 @@ func activatedConnection(fd int) (*net.UnixConn, error) {
 		_ = os.Unsetenv(name)
 	}
 	if pid != strconv.Itoa(os.Getpid()) || fds != "1" {
-		return nil, errors.New("varlink-server is started by updex-varlink.socket, not by hand")
+		return nil, errNotSocketActivated
 	}
 	file := os.NewFile(uintptr(fd), "varlink")
 	defer func() { _ = file.Close() }()

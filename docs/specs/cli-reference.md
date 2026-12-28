@@ -662,6 +662,8 @@ The package also ships `updex-varlink.socket`. Through it, a program or
 polkit decides whether the caller may. The socket is on by default and
 needs systemd 262 or later. See the [Varlink interface](varlink-interface.md).
 
+The hidden `system-image-server` command is for [snosi socket activation](../design/overview.md#system-image-service), not the extension socket.
+
 ### Global flags
 
 | Flag                | Description                                               |

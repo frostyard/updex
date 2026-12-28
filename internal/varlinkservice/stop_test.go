@@ -2,6 +2,7 @@ package varlinkservice
 
 import (
 	"context"
+	"github.com/frostyard/updex/v2/internal/testutil"
 	"io"
 	"log"
 	"net"
@@ -54,7 +55,7 @@ func TestStoppedServiceProcess(t *testing.T) {
 // client loses its connection at once and gets no reply, also when the command
 // ends later.
 func TestStopDuringAHungCommand(t *testing.T) {
-	client, server := socketPair(t)
+	client, server := testutil.UnixConnection(t)
 	file, err := server.File()
 	if err != nil {
 		t.Fatal(err)

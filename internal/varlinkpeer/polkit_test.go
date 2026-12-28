@@ -1,10 +1,11 @@
-package varlinkservice
+package varlinkpeer
 
 import (
 	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/frostyard/updex/v2/internal/testutil"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -70,7 +71,7 @@ func startAuthority(t *testing.T, a *authority) {
 	if err != nil {
 		t.Skip("dbus-daemon is not installed")
 	}
-	address := "unix:path=" + filepath.Join(socketDir(t), "bus")
+	address := "unix:path=" + filepath.Join(testutil.SocketDir(t), "bus")
 	cmd := exec.Command(daemon, "--session", "--nofork", "--nopidfile", "--address="+address, "--print-address")
 	out, err := cmd.StdoutPipe()
 	if err != nil {
@@ -101,25 +102,25 @@ func startAuthority(t *testing.T, a *authority) {
 }
 
 // testPeer is a caller whose pidfd slot holds some open descriptor.
-func testPeer(t *testing.T) *peer {
+func testPeer(t *testing.T) *Peer {
 	t.Helper()
 	file, err := os.Open(os.DevNull)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = file.Close() })
-	return &peer{pidfd: int(file.Fd()), pid: 42, uid: 1000}
+	return &Peer{pidfd: file, PID: 42, UID: 1000}
 }
 
 func TestPolkitAnswers(t *testing.T) {
 	recorded := readPolkitAnswers(t)
 	want := map[string]error{
 		"allowed":           nil,
-		"refused by policy": errDenied,
-		"password needed, interaction not allowed": errNeedsInteraction,
-		"password needed, no agent":                errNeedsInteraction,
-		"dismissed":                                errDenied,
-		"authentication failed":                    errDenied,
+		"refused by policy": ErrDenied,
+		"password needed, interaction not allowed": ErrNeedsInteraction,
+		"password needed, no agent":                ErrNeedsInteraction,
+		"dismissed":                                ErrDenied,
+		"authentication failed":                    ErrDenied,
 	}
 	if len(recorded.Answers) != len(want) {
 		t.Errorf("%d recorded answers, %d expectations", len(recorded.Answers), len(want))
@@ -128,8 +129,8 @@ func TestPolkitAnswers(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			startAuthority(t, &authority{answer: polkitResult{answer.Authorized, answer.Challenge, answer.Details}})
 			wantErr, ok := want[name]
-			if err := askPolkit(t.Context(), testPeer(t), actionUpdate, true); !ok || !errors.Is(err, wantErr) || (err == nil) != (wantErr == nil) {
-				t.Errorf("askPolkit = %v, want %v", err, wantErr)
+			if err := AskPolkit(t.Context(), testPeer(t), "org.example.Upgrade", true); !ok || !errors.Is(err, wantErr) || (err == nil) != (wantErr == nil) {
+				t.Errorf("AskPolkit = %v, want %v", err, wantErr)
 			}
 		})
 	}
@@ -139,8 +140,8 @@ func TestPolkitAnswers(t *testing.T) {
 				answer: polkitResult{Authorized: true},
 				err:    dbus.NewError(answer.Name, []any{answer.Message}),
 			})
-			if err := askPolkit(t.Context(), testPeer(t), actionUpdate, true); err == nil || !strings.Contains(err.Error(), answer.Message) {
-				t.Errorf("askPolkit = %v, want an error with %q", err, answer.Message)
+			if err := AskPolkit(t.Context(), testPeer(t), "org.example.Upgrade", true); err == nil || !strings.Contains(err.Error(), answer.Message) {
+				t.Errorf("AskPolkit = %v, want an error with %q", err, answer.Message)
 			}
 		})
 	}
@@ -149,14 +150,14 @@ func TestPolkitAnswers(t *testing.T) {
 func TestPolkitMissing(t *testing.T) {
 	t.Run("no polkit on the bus", func(t *testing.T) {
 		startAuthority(t, nil)
-		if err := askPolkit(t.Context(), testPeer(t), actionUpdate, true); err == nil {
-			t.Error("askPolkit = nil, want an error")
+		if err := AskPolkit(t.Context(), testPeer(t), "org.example.Upgrade", true); err == nil {
+			t.Error("AskPolkit = nil, want an error")
 		}
 	})
 	t.Run("no bus", func(t *testing.T) {
-		t.Setenv("DBUS_SYSTEM_BUS_ADDRESS", "unix:path="+filepath.Join(socketDir(t), "none"))
-		if err := askPolkit(t.Context(), testPeer(t), actionUpdate, true); err == nil {
-			t.Error("askPolkit = nil, want an error")
+		t.Setenv("DBUS_SYSTEM_BUS_ADDRESS", "unix:path="+filepath.Join(testutil.SocketDir(t), "none"))
+		if err := AskPolkit(t.Context(), testPeer(t), "org.example.Upgrade", true); err == nil {
+			t.Error("AskPolkit = nil, want an error")
 		}
 	})
 }
@@ -166,7 +167,7 @@ func TestPolkitQuestion(t *testing.T) {
 	for interactive, wantFlags := range map[bool]uint32{false: 0, true: 1} {
 		a := &authority{}
 		startAuthority(t, a)
-		_ = askPolkit(t.Context(), testPeer(t), "org.example.action", interactive)
+		_ = AskPolkit(t.Context(), testPeer(t), "org.example.action", interactive)
 		request := <-a.requests
 		if request.action != "org.example.action" || request.flags != wantFlags {
 			t.Errorf("action %s flags %d, want flags %d", request.action, request.flags, wantFlags)
@@ -194,13 +195,13 @@ func TestCancelledQuestionClosesTheBusConnection(t *testing.T) {
 	defer cancel()
 	result := make(chan error, 1)
 	p := testPeer(t)
-	go func() { result <- askPolkit(ctx, p, actionUpdate, true) }()
+	go func() { result <- AskPolkit(ctx, p, "org.example.Upgrade", true) }()
 	request := <-a.requests
 	cancel()
 	if err := <-result; err == nil {
-		t.Error("askPolkit = nil after a cancellation")
+		t.Error("AskPolkit = nil after a cancellation")
 	}
-	timeout := time.After(waitLimit)
+	timeout := time.After(20 * time.Second)
 	for {
 		select {
 		case signal := <-gone:
