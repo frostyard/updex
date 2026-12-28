@@ -118,9 +118,9 @@ internal/fault/                 error classes (network, http_status, signature,
                                 download/, manifest/, sysext/ and updex/ make the
                                 error, read by the last-run record (module-internal,
                                 ADR-0020)
-internal/varlinkservice/        the Varlink interface org.frostyard.Updex on one
-                                connection: messages, caller identity, polkit
-                                (module-internal, ADR-0025)
+internal/varlinkservice/        the extension Varlink interface (ADR-0025)
+internal/varlinkpeer/           shared Varlink peer identity and polkit checks
+internal/systemimage/          the snosi stager Varlink service (ADR-0027)
 internal/testutil/              HTTP test server helpers (module-internal)
 
 tests/e2e/                      Black-box tests of the built binary
@@ -1468,10 +1468,10 @@ command `updex varlink-server`:
 2. `varlinkservice.Service.Serve` reads one JSON message at a time, with a limit
    of 30 seconds for each message and each reply.
    Each method checks its parameters and hands an `operation` to `perform`: the
-   polkit action and the work. `perform` calls `permit`: `identifyPeer` reads
-   `SO_PEERCRED` and `SO_PEERPIDFD`, and `askPolkit` calls `CheckAuthorization`
-   on the system bus. `watchHangup` cancels the open question when the client
-   leaves, and `hungUp` asks the socket again just before the work starts.
+   polkit action and the work. `perform` calls `permit`: `varlinkpeer.Identify` reads
+   `SO_PEERCRED` and `SO_PEERPIDFD`, and `AskPolkit` calls `CheckAuthorization`
+   on the system bus. `WatchHangup` cancels the open question when the client
+   leaves, and `HungUp` asks the socket again just before the work starts.
 3. The work is `Client.UpdateFeatures` with only
    `FailUncheckedRefresh` set, or `Client.EnableFeature` or
    `Client.DisableFeature` with only `Now` and `Force` from the call, under the
@@ -1496,6 +1496,20 @@ of failed units after unloading.
 
 The units and the policy are files in `packaging/`. They do not come from
 `updex units`, and `updex daemon` does not touch them.
+
+### System image service
+
+The hidden `updex system-image-server` command wraps the snosi stager, not the
+extension SDK ([ADR-0027](../adr/0027-run-the-system-image-stager-over-varlink.md)).
+It expects one accepted Unix stream on descriptor 3, a root service with
+journal output, and a polkit policy for `org.frostyard.SystemImage.upgrade`.
+It calls `/usr/libexec/bootc-update-stage` with no arguments. The service and
+snosi's timer must use the same stager and `/run/snosi` lock.
+
+The command handles one direct `org.frostyard.SystemImage.Upgrade` call per
+connection. snosi supplies the socket, service, policy and client contract;
+updex does not install them. The service does not time out the stager or
+stop it when the client leaves after start.
 
 ## CLI Commands
 

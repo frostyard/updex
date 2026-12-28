@@ -65,6 +65,7 @@ default directories:
 	cmd.AddCommand(newCatalogCmd())
 	cmd.AddCommand(newUnitsCmd())
 	cmd.AddCommand(newVarlinkServerCmd())
+	cmd.AddCommand(newSystemImageServerCmd())
 
 	return cmd
 }

@@ -1,4 +1,4 @@
-package varlinkservice
+package varlinkpeer
 
 import (
 	"context"
@@ -8,19 +8,13 @@ import (
 	"github.com/godbus/dbus/v5"
 )
 
-// The polkit actions are defined in packaging/org.frostyard.Updex.policy. An
-// administrator can allow one without the other.
-const (
-	actionUpdate = "org.frostyard.Updex.update-features"
-	// actionChange is the action of EnableFeature and DisableFeature.
-	actionChange = "org.frostyard.Updex.change-features"
-)
-
 const polkitAllowInteraction = uint32(1)
 
 var (
-	errDenied           = errors.New("polkit denied the request")
-	errNeedsInteraction = errors.New("polkit needs the user to authenticate, and the call does not allow it or no authentication agent is running")
+	// ErrDenied means polkit refused the request.
+	ErrDenied = errors.New("polkit denied the request")
+	// ErrNeedsInteraction means polkit gave a challenge instead of permission.
+	ErrNeedsInteraction = errors.New("polkit needs the user to authenticate, and the call does not allow it or no authentication agent is running")
 )
 
 type polkitSubject struct {
@@ -34,9 +28,12 @@ type polkitResult struct {
 	Details    map[string]string
 }
 
-// askPolkit returns nil only when polkit allows the action for p. The end of
+// AskPolkit returns nil only when polkit allows the action for p. The end of
 // ctx closes the bus connection, and polkit then withdraws an open question.
-func askPolkit(ctx context.Context, p *peer, action string, interactive bool) error {
+func AskPolkit(ctx context.Context, p *Peer, action string, interactive bool) error {
+	if p.pidfd == nil {
+		return errors.New("cannot ask polkit without a peer pidfd")
+	}
 	bus, err := dbus.ConnectSystemBus(dbus.WithContext(ctx))
 	if err != nil {
 		return fmt.Errorf("cannot ask polkit: %w", err)
@@ -49,7 +46,7 @@ func askPolkit(ctx context.Context, p *peer, action string, interactive bool) er
 	return result.verdict()
 }
 
-func checkAuthorization(ctx context.Context, bus *dbus.Conn, p *peer, action string, interactive bool) (polkitResult, error) {
+func checkAuthorization(ctx context.Context, bus *dbus.Conn, p *Peer, action string, interactive bool) (polkitResult, error) {
 	var flags uint32
 	if interactive {
 		flags = polkitAllowInteraction
@@ -57,8 +54,8 @@ func checkAuthorization(ctx context.Context, bus *dbus.Conn, p *peer, action str
 	// The pidfd names the process and the uid is the one the kernel recorded
 	// when it connected. A bare pid could name another process by now.
 	subject := polkitSubject{Kind: "unix-process", Details: map[string]dbus.Variant{
-		"pidfd": dbus.MakeVariant(dbus.UnixFD(p.pidfd)),
-		"uid":   dbus.MakeVariant(int32(p.uid)),
+		"pidfd": dbus.MakeVariant(dbus.UnixFD(p.pidfd.Fd())),
+		"uid":   dbus.MakeVariant(int32(p.UID)),
 	}}
 	var result polkitResult
 	err := bus.Object("org.freedesktop.PolicyKit1", "/org/freedesktop/PolicyKit1/Authority").
@@ -73,8 +70,8 @@ func (r polkitResult) verdict() error {
 	case r.Authorized:
 		return nil
 	case r.Challenge:
-		return errNeedsInteraction
+		return ErrNeedsInteraction
 	default:
-		return errDenied
+		return ErrDenied
 	}
 }

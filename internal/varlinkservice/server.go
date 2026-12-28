@@ -21,10 +21,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/frostyard/updex/v2/internal/varlinkpeer"
 	"github.com/frostyard/updex/v2/updex"
 )
 
 const (
+	// These separate polkit actions are defined in packaging/org.frostyard.Updex.policy.
+	actionUpdate = "org.frostyard.Updex.update-features"
+	actionChange = "org.frostyard.Updex.change-features"
+
 	interfaceName        = "org.frostyard.Updex"
 	serviceInterfaceName = "org.varlink.service"
 
@@ -78,10 +83,10 @@ type Service struct {
 
 	// authorize asks polkit about a peer that is not root. It returns nil
 	// only when polkit allows the action. A nil field means the real polkit.
-	authorize func(ctx context.Context, p *peer, action string, interactive bool) error
+	authorize func(ctx context.Context, p *varlinkpeer.Peer, action string, interactive bool) error
 	// identify returns the process at the other end. A nil field means
 	// identifyPeer.
-	identify func(conn *net.UnixConn) (*peer, error)
+	identify func(conn *net.UnixConn) (*varlinkpeer.Peer, error)
 	// updateLimit and messageLimit replace updateTimeout and messageTimeout
 	// in tests.
 	updateLimit, messageLimit time.Duration
@@ -117,7 +122,7 @@ type changeReply struct {
 // gives up on a client that does not send a complete call, or does not take
 // its reply, within messageTimeout.
 func (s *Service) Serve(ctx context.Context, conn *net.UnixConn) error {
-	gone, err := watchHangup(conn)
+	gone, err := varlinkpeer.WatchHangup(conn)
 	if err != nil {
 		return err
 	}
@@ -275,7 +280,7 @@ func (s *Service) perform(ctx context.Context, conn *net.UnixConn, gone <-chan s
 	err := s.permit(ctx, conn, gone, op)
 	// The client can leave while its permission arrives. Ask the socket: the
 	// watcher that closes gone can be late.
-	if ctx.Err() == nil && hungUp(conn) {
+	if ctx.Err() == nil && varlinkpeer.HungUp(conn) {
 		s.Log.Printf("The client left before the start; nothing was changed")
 		return nil
 	}
@@ -285,7 +290,7 @@ func (s *Service) perform(ctx context.Context, conn *net.UnixConn, gone <-chan s
 			return nil
 		}
 		s.Log.Printf("%s refused, nothing was changed: %v", op.name, err)
-		if errors.Is(err, errNeedsInteraction) {
+		if errors.Is(err, varlinkpeer.ErrNeedsInteraction) {
 			return &reply{Error: errInteractionRequired, Parameters: struct{}{}}
 		}
 		return &reply{Error: errPermissionDenied, Parameters: struct{}{}}
@@ -406,19 +411,19 @@ func (s *Service) changed(op string, result *updex.FeatureActionResult, err erro
 func (s *Service) permit(ctx context.Context, conn *net.UnixConn, gone <-chan struct{}, op operation) error {
 	identify, authorize := s.identify, s.authorize
 	if identify == nil {
-		identify = identifyPeer
+		identify = varlinkpeer.Identify
 	}
 	if authorize == nil {
-		authorize = askPolkit
+		authorize = varlinkpeer.AskPolkit
 	}
 	p, err := identify(conn)
 	if err != nil {
 		return fmt.Errorf("cannot identify the caller: %w", err)
 	}
-	defer p.close()
+	defer p.Close()
 
-	s.Log.Printf("%s requested by user %d (process %d)", op.name, p.uid, p.pid)
-	if p.uid != 0 {
+	s.Log.Printf("%s requested by user %d (process %d)", op.name, p.UID, p.PID)
+	if p.UID != 0 {
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		go func() {
