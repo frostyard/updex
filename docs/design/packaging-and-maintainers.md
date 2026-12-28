@@ -180,8 +180,8 @@ The `frostyard-updex` package ships the auto-update timer and service
 - `/usr/lib/systemd/system/updex-update.timer`
 - `/usr/lib/systemd/system/updex-update.service`
 
-Both are mode 0644 and **disabled**: the package has no maintainer script and
-runs no `systemctl`. The service runs
+Both are mode 0644 and **not enabled**: no maintainer script of the package
+enables or starts them. The service runs
 `/usr/bin/updex features update --no-refresh` as a sandboxed `oneshot`, after
 `network-online.target`, only on AC power (`ConditionACPower=true`), with
 `TimeoutStartSec=2h` as a backstop for a stuck run; the timer
@@ -244,11 +244,16 @@ administrator adds a polkit rule for the first action only. The package ships no
 rule.
 
 An image needs no preset for it: the socket has no `[Install]` section, so
-`systemctl preset-all` does not change it. After an installation on a running
-system, the socket starts at the next boot or with
-`systemctl start updex-varlink.socket`. An administrator stops new connections
+`systemctl preset-all` does not change it. An administrator stops new connections
 with `systemctl mask --now updex-varlink.socket`; instances that already serve a
 connection go on.
+
+Installing or upgrading the deb on a running system also tries to start the
+socket, so that it need not wait for the next boot. Its `postinst` (`packaging/deb/postinst`)
+leaves a masked, disabled or already active socket alone, and a failed start
+does not fail the installation.
+The rpm and apk packages have no script: there the socket starts at the next
+boot or with `systemctl start updex-varlink.socket`.
 
 The socket starts only with systemd 262 or later; before that it stays off
 without a failure. Two conditions do this: `ConditionVersion=|systemd >= 262`,

@@ -1,0 +1,11 @@
+#!/bin/sh
+# prerm of the frostyard-updex Debian package. Removing the package stops
+# updex-varlink.socket, so that systemd does not go on listening for a service
+# whose files are gone. An upgrade leaves it listening.
+set -e
+
+if [ -z "${DPKG_ROOT:-}" ] && [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+	deb-systemd-invoke stop updex-varlink.socket >/dev/null || true
+fi
+
+exit 0

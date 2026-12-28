@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -317,10 +318,12 @@ type goreleaserConfig struct {
 
 // TestGoReleaserShipsUnitsDisabled pins that .goreleaser.yaml generates the
 // units (after the man pages, with the other before-hooks) and installs both
-// under /usr/lib/systemd/system with mode 0644, and that the package neither
-// ships maintainer scripts nor enables one of these units: the snosi preset or
-// `updex daemon enable` does that (ADR-0016 "Units"). The Varlink socket is on
-// by default (TestPackageStartsOnlyTheVarlinkSocket).
+// under /usr/lib/systemd/system with mode 0644, and that the only maintainer
+// scripts of the package are the deb's postinstall and preremove, so nothing
+// enables one of these units: the snosi preset or `updex daemon enable` does that (ADR-0016
+// "Units"). The Varlink socket is on by default
+// (TestPackageStartsOnlyTheVarlinkSocket), and the postinstall starts it
+// (TestDebPostinstStartsTheVarlinkSocket).
 func TestGoReleaserShipsUnitsDisabled(t *testing.T) {
 	data, err := os.ReadFile("../.goreleaser.yaml")
 	if err != nil {
@@ -362,22 +365,27 @@ func TestGoReleaserShipsUnitsDisabled(t *testing.T) {
 		}
 	}
 
-	// No maintainer scripts anywhere in the nfpms entry: a postinstall that
-	// ran systemctl would enable the timer on every host.
+	// The deb's postinstall and preremove are the only maintainer scripts: any
+	// other one could enable the timer unseen by their tests.
 	var generic struct {
 		Nfpms []map[string]any `yaml:"nfpms"`
 	}
 	if err := yaml.Unmarshal(data, &generic); err != nil {
 		t.Fatalf("parse .goreleaser.yaml: %v", err)
 	}
-	for key, value := range generic.Nfpms[0] {
-		if key == "scripts" {
-			t.Errorf("nfpms has a scripts section %v: the package must not enable the units", value)
+	if value, has := generic.Nfpms[0]["scripts"]; has {
+		t.Errorf("nfpms has a scripts section %v: only the deb override may have any", value)
+	}
+	overrides, _ := generic.Nfpms[0]["overrides"].(map[string]any)
+	for format, value := range overrides {
+		nested, _ := value.(map[string]any)
+		scripts, has := nested["scripts"]
+		if !has {
+			continue
 		}
-		if nested, ok := value.(map[string]any); ok {
-			if _, has := nested["scripts"]; has {
-				t.Errorf("nfpms.%s has a scripts section: the package must not enable the units", key)
-			}
+		want := map[string]any{"postinstall": debPostinstPath, "preremove": debPrermPath}
+		if format != "deb" || !reflect.DeepEqual(scripts, want) {
+			t.Errorf("nfpms.overrides.%s.scripts = %v, want only the deb's postinstall %s and preremove %s", format, scripts, debPostinstPath, debPrermPath)
 		}
 	}
 
