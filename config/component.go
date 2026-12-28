@@ -36,7 +36,7 @@ func componentDirName(name string) string {
 
 // ComponentSearchPathsIn returns the systemd-style search-path directories for
 // a component from the given roots, in priority order. Pass "" for the legacy
-// default component. This is the explicit-roots variant of ComponentSearchPaths.
+// default component.
 func ComponentSearchPathsIn(name string, roots []string) []string {
 	dirName := componentDirName(name)
 	paths := make([]string, len(roots))
@@ -55,9 +55,9 @@ func ComponentSearchPaths(name string) []string {
 	return ComponentSearchPathsIn(name, SearchRoots)
 }
 
-// EtcComponentDirIn returns the /etc override directory for a component's
-// definitions using the given roots (the highest-priority root is used).
-// This is the explicit-roots variant of EtcComponentDir.
+// EtcComponentDirIn returns the override directory for a component's
+// definitions under the first (highest-priority) root, normally /etc.
+// Pass "" for the legacy default component.
 func EtcComponentDirIn(name string, roots []string) string {
 	return filepath.Join(roots[0], componentDirName(name))
 }
@@ -105,8 +105,8 @@ func ComponentOfPath(path string) (string, bool) {
 }
 
 // SearchRootIndexIn returns the index into roots of the root that contains
-// path, or (-1, false) when path lies outside every root. This is the
-// explicit-roots variant of SearchRootIndex.
+// path, or (-1, false) when path lies outside every root. The most specific
+// root wins, and a root must match on a path-component boundary.
 func SearchRootIndexIn(path string, roots []string) (int, bool) {
 	path = filepath.Clean(path)
 
@@ -153,8 +153,8 @@ type Component struct {
 
 // DiscoverComponentsIn scans the given roots for sysupdate.<name>.d directories
 // and returns the named components found, sorted by name. It does not include
-// the legacy default component. This is the explicit-roots variant of
-// DiscoverComponents.
+// the legacy default component; use ComponentSearchPathsIn with an empty
+// name for that.
 func DiscoverComponentsIn(roots []string) ([]Component, error) {
 	found := make(map[string]bool)
 
@@ -197,7 +197,7 @@ func DiscoverComponentsIn(roots []string) ([]Component, error) {
 // DiscoverComponents scans SearchRoots for sysupdate.<name>.d directories
 // and returns the named components found, sorted by name. It does not
 // include the legacy default component (plain sysupdate.d); use
-// ComponentSearchPaths("") for that. Directory names that don't match the
+// ComponentSearchPathsIn with an empty name for that. Names that don't match the
 // component charset (see parseComponentDirName) are ignored.
 //
 // Deprecated: Use DiscoverComponentsIn with explicit roots.

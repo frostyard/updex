@@ -287,7 +287,7 @@ const (
 	// the catalog repo, e.g. "fedora".
 	FeatureOriginCatalog = "catalog"
 	// FeatureOriginImage: shipped in /usr/lib by the OS image. OriginName
-	// is the image identifier (see config.ImageName), e.g. "ucore".
+	// is the image identifier (see config.ImageNameFrom), e.g. "ucore".
 	FeatureOriginImage = "image"
 	// FeatureOriginLocal: administered on this machine. OriginName is the
 	// search root: "etc", "usr" (/usr/local/lib), or "run".

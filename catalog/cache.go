@@ -13,7 +13,7 @@ import (
 
 // DefaultListCacheTTL is how long a cached listing is served without any
 // network traffic. After expiry the listing is revalidated with a
-// conditional request (see CachedList) rather than unconditionally
+// conditional request (see CachedListIn) rather than unconditionally
 // refetched.
 var DefaultListCacheTTL = 60 * time.Minute
 
@@ -43,7 +43,7 @@ type listCacheEntry struct {
 	Names     []string  `json:"names"`
 }
 
-// CachedListOptions configures CachedList.
+// CachedListOptions configures CachedListIn.
 type CachedListOptions struct {
 	// TTL is how long a cached listing is served without network traffic.
 	// Zero means DefaultListCacheTTL.
@@ -54,7 +54,7 @@ type CachedListOptions struct {
 	NoCache bool
 }
 
-// CacheResult describes where a CachedList listing came from.
+// CacheResult describes where a CachedListIn listing came from.
 type CacheResult struct {
 	// FromCache is true when the names were served from the local cache
 	// (fresh, revalidated via ETag, or stale fallback).
@@ -73,8 +73,7 @@ type CacheResult struct {
 
 // CachedListIn is List with a local TTL+ETag cache, using an explicit
 // cacheDir instead of the package-global CacheDir. An empty cacheDir
-// disables caching (every call fetches live). This is the explicit-dir
-// variant of CachedList and is what SDK internals use.
+// disables caching (every call fetches live).
 func CachedListIn(ctx context.Context, client *http.Client, repo Repo, opts CachedListOptions, cacheDir string) ([]string, CacheResult, error) {
 	if !repoNamePattern.MatchString(repo.Name) {
 		return nil, CacheResult{}, fmt.Errorf("invalid catalog name %q (allowed: [a-zA-Z0-9_-]+)", repo.Name)

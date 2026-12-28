@@ -43,7 +43,7 @@ import (
 type RuntimePaths struct {
 	// DefinitionRoots are the systemd-style root directories searched for
 	// sysupdate.d and sysupdate.<name>.d directories (see
-	// config.ComponentSearchPaths). Zero value uses config.SearchRoots
+	// config.ComponentSearchPathsIn). Zero value uses config.SearchRoots
 	// (/etc, /run, /usr/local/lib, /usr/lib).
 	DefinitionRoots []string
 
@@ -53,7 +53,7 @@ type RuntimePaths struct {
 	OSReleasePaths []string
 
 	// CatalogConfigRoots are the directories scanned for *.catalog repo
-	// definition files (see catalog.LoadRepos). Zero value uses
+	// definition files (see catalog.LoadReposFrom). Zero value uses
 	// catalog.ConfigRoots.
 	CatalogConfigRoots []string
 

@@ -192,8 +192,9 @@ func GetInstalledVersions(t *config.Transfer) ([]string, string, error) {
 	return GetInstalledVersionsAt(t, SysextDir)
 }
 
-// GetInstalledVersionsAt is GetInstalledVersions with an explicit fallback
-// directory for transfers that omit Target.Path.
+// GetInstalledVersionsAt lists the staged versions and returns the version
+// named by the legacy CurrentSymlink, or the newest staged version if the
+// symlink does not identify one. It uses defaultDir if Target.Path is unset.
 func GetInstalledVersionsAt(t *config.Transfer, defaultDir string) ([]string, string, error) {
 	patterns, err := parseTargetPatterns(t)
 	if err != nil {
@@ -259,8 +260,8 @@ func GetActiveVersion(t *config.Transfer) (string, error) {
 	})
 }
 
-// GetActiveVersionAt is GetActiveVersion with an explicit fallback directory
-// for transfers that omit Target.Path.
+// GetActiveVersionAt calls GetActiveVersionWith with the given fallback
+// directory and the default runtime search directory and merged hierarchies.
 func GetActiveVersionAt(t *config.Transfer, defaultDir string) (string, error) {
 	return GetActiveVersionWith(t, ActiveStatePaths{
 		DefaultDir:       defaultDir,
@@ -269,9 +270,9 @@ func GetActiveVersionAt(t *config.Transfer, defaultDir string) (string, error) {
 	})
 }
 
-// GetActiveVersionIn is GetActiveVersion with explicit target fallback and
-// runtime image search directories. It does not read the merged-state metadata
-// under systemd-sysext hierarchies; prefer GetActiveVersionWith.
+// GetActiveVersionIn checks the legacy CurrentSymlink and the given runtime
+// image search directory. It does not read merged-state metadata under
+// systemd-sysext hierarchies; prefer GetActiveVersionWith for that.
 func GetActiveVersionIn(t *config.Transfer, defaultDir, runExtensionsDir string) (string, error) {
 	return GetActiveVersionWith(t, ActiveStatePaths{
 		DefaultDir:       defaultDir,
@@ -541,14 +542,17 @@ type VacuumPaths struct {
 }
 
 // PlanVacuumAfterInstall returns the versions that vacuum would remove/keep
-// after installing activeVersion, without deleting files.
+// after installing activeVersion, without deleting files. It does not
+// protect the linked or the merged version.
+//
+// Deprecated: Use PlanVacuumWith with explicit VacuumPaths to protect the
+// linked and merged versions.
 func PlanVacuumAfterInstall(t *config.Transfer, activeVersion string) (removed []string, kept []string, err error) {
 	return PlanVacuumAfterInstallAt(t, activeVersion, SysextDir)
 }
 
-// PlanVacuumAfterInstallAt is PlanVacuumAfterInstall with an explicit
-// fallback directory for transfers that omit Target.Path. It does not protect
-// the linked or the merged version; prefer PlanVacuumWith.
+// PlanVacuumAfterInstallAt calls PlanVacuumWith with only the fallback
+// directory set. It does not protect the linked or the merged version.
 func PlanVacuumAfterInstallAt(t *config.Transfer, activeVersion, defaultDir string) (removed []string, kept []string, err error) {
 	return PlanVacuumWith(t, activeVersion, VacuumPaths{DefaultDir: defaultDir})
 }
@@ -577,9 +581,8 @@ func Vacuum(t *config.Transfer) error {
 	return VacuumAt(t, SysextDir)
 }
 
-// VacuumAt is Vacuum with an explicit fallback directory for transfers that
-// omit Target.Path. It does not protect the linked or the merged version;
-// prefer VacuumWith.
+// VacuumAt calls VacuumWith with only the fallback directory set. It does
+// not protect the linked or the merged version.
 func VacuumAt(t *config.Transfer, defaultDir string) error {
 	_, _, err := vacuumWithDetailsAt(t, defaultDir)
 	return err
@@ -1091,8 +1094,8 @@ func RemoveLegacyCurrentSymlink(t *config.Transfer) error {
 	return RemoveLegacyCurrentSymlinkAt(t, SysextDir)
 }
 
-// RemoveLegacyCurrentSymlinkAt is RemoveLegacyCurrentSymlink with an explicit
-// fallback directory for transfers that omit Target.Path.
+// RemoveLegacyCurrentSymlinkAt removes the staging CurrentSymlink if one is
+// configured. It uses defaultDir if Target.Path is unset.
 func RemoveLegacyCurrentSymlinkAt(t *config.Transfer, defaultDir string) error {
 	if t.Target.CurrentSymlink == "" {
 		return nil
@@ -1384,12 +1387,11 @@ func RemoveAllVersions(t *config.Transfer) ([]string, error) {
 	return RemoveAllVersionsAt(t, SysextDir)
 }
 
-// RemoveAllVersionsAt is RemoveAllVersions with an explicit fallback
-// directory for transfers that omit Target.Path. For a transfer whose target
-// pattern contains %w it also removes the images of every other suite
-// (config.TargetSection.AnySuitePatterns), so a disabled feature leaves no
-// image of any suite; such an image is removed only when it is a regular
-// file.
+// RemoveAllVersionsAt removes all staged versions and the current symlink,
+// returning the removed files. It uses defaultDir if Target.Path is unset.
+// For a transfer whose target pattern contains %w it also removes regular
+// files that match the transfer's other-suite image patterns
+// (config.TargetSection.AnySuitePatterns).
 func RemoveAllVersionsAt(t *config.Transfer, defaultDir string) ([]string, error) {
 	patterns, err := parseTargetPatterns(t)
 	if err != nil {

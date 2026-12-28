@@ -27,8 +27,8 @@ type Feature struct {
 }
 
 // LoadFeaturesIn loads all .feature files from customPath (if non-empty) or
-// from the given roots using their legacy default search paths. This is the
-// explicit-roots variant of LoadFeatures.
+// from the legacy default search paths under the given roots. It does
+// not discover named components.
 func LoadFeaturesIn(customPath string, roots []string) ([]*Feature, error) {
 	if customPath != "" {
 		return loadFeaturesFromPaths([]string{customPath})
@@ -38,8 +38,8 @@ func LoadFeaturesIn(customPath string, roots []string) ([]*Feature, error) {
 
 // LoadFeatures loads all .feature files from the specified directory or the
 // legacy default search paths (/etc/sysupdate.d, /run/sysupdate.d, ...). It
-// does not discover named components; see LoadAllFeatures and
-// LoadComponentFeatures for that.
+// does not discover named components; see LoadAllFeaturesIn to load all
+// components or LoadComponentFeaturesIn to load one component.
 //
 // Deprecated: Use LoadFeaturesIn with explicit roots.
 func LoadFeatures(customPath string) ([]*Feature, error) {
@@ -47,15 +47,15 @@ func LoadFeatures(customPath string) ([]*Feature, error) {
 }
 
 // LoadComponentFeaturesIn loads .feature files for a single named component
-// using the given roots. This is the explicit-roots variant of
-// LoadComponentFeatures.
+// using the given roots in priority order. Pass "" for the legacy default
+// component.
 func LoadComponentFeaturesIn(name string, roots []string) ([]*Feature, error) {
 	return loadFeaturesFromPaths(ComponentSearchPathsIn(name, roots))
 }
 
 // LoadComponentFeatures loads .feature files for a single named component,
 // following its own /etc > /run > /usr/local/lib > /usr/lib precedence (see
-// ComponentSearchPaths). Pass "" for the legacy default component.
+// ComponentSearchPathsIn). Pass "" for the legacy default component.
 //
 // Deprecated: Use LoadComponentFeaturesIn with explicit roots.
 func LoadComponentFeatures(name string) ([]*Feature, error) {
@@ -121,10 +121,9 @@ func LoadAllFeaturesIn(customPath string, roots []string) ([]*Feature, []string,
 
 // LoadAllFeatures loads the feature domain updex operates on by default:
 // the union of the legacy default sysupdate.d directory and every
-// discovered named component (see DiscoverComponents). If customPath is
-// non-empty, component discovery is bypassed entirely and this behaves like
-// LoadFeatures(customPath), matching the explicit single-directory override
-// semantics of the --definitions flag.
+// discovered named component (see DiscoverComponentsIn). A non-empty
+// customPath bypasses component discovery and loads only that directory,
+// matching the single-directory override semantics of the --definitions flag.
 //
 // Feature names are expected to be globally unique across the union, since
 // they're derived from distinct sysext names. When the same name is defined
