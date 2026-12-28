@@ -23,9 +23,10 @@ Use at least one of `### Added`, `### Changed`, `### Deprecated`,
 `### Removed`, `### Fixed` or `### Security`. Each group appears at most once
 and has at least one single-line `- ` bullet. Other headings, empty bullets,
 continuation lines and the placeholder tokens `TODO`, `TBD`, `FIXME` and
-`XXX` are rejected. Blank lines are allowed. Write the effect for the person
-using the product. A required upgrade action is its own bold imperative
-sentence ending with a period.
+`XXX` are rejected. Blank lines are allowed. A required upgrade action is its
+own bold imperative sentence ending with a period.
+
+Write for the person who uses `updex`, without internal terms, as in "`updex components --quiet` (`-q`) prints only the component names, one per line, for use in shell scripts."
 
 Fragment paths and content are public. Keep agent names and handles out of
 both; use a role or a model id when attribution is needed. The owner and the
@@ -75,7 +76,7 @@ node scripts/changelog.mjs render \
 
 `check` counts missing, invalid, exempt, out-of-scope and unclassified changes
 and prints file/line diagnostics. Its exit meanings are: 0 for a completed
-advisory run, 1 for `--strict` with an invalid fragment or manifest, and 2 for
+advisory run, 1 for `--strict` with an invalid fragment, and 2 for
 a usage or tool error; missing, exempt and out-of-scope findings never fail a
 strict run. The hosted workflow runs `--advisory`, so a bad fragment is reported
 but does not turn the job red; `make changelog-check` is the strict local

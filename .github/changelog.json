@@ -20,7 +20,9 @@
         "systemd/**",
         "version/**",
         "go.mod",
-        "go.sum"
+        "go.sum",
+        "packaging/**",
+        ".goreleaser.yaml"
       ],
       "ignore": ["**/*_test.go", "**/testdata/**"]
     }

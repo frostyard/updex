@@ -235,6 +235,42 @@ test("missing, exempt, unclassified and out-of-scope changes are distinguished",
   assert.equal(out.counts.out_of_scope, 1);
 });
 
+test("a change to packaged files or the release config needs a fragment", () => {
+  const repo1 = newRepo();
+  commit(repo1.root, "fix: packaged files", {
+    ".goreleaser.yaml": "version: 2\n",
+    "packaging/updex-varlink.socket": "[Socket]\n",
+    "packaging/deb/postinst": "#!/bin/sh\n",
+  });
+  // The repository's own manifest, not the fixture one.
+  const payload = parsedCheck(repo1.root, repo1.base, [
+    "--manifest",
+    join(repo, ".github/changelog.json"),
+    "--event",
+    "pull_request",
+    "--labels-json",
+    "[]",
+  ]);
+  assert.deepEqual(payload.streams[0].in_scope, [
+    ".goreleaser.yaml",
+    "packaging/deb/postinst",
+    "packaging/updex-varlink.socket",
+  ]);
+  assert.equal(payload.counts.missing, 1);
+});
+
+test("--help names the exit code of a strict check as the check returns it", () => {
+  const help = spawnSync(process.execPath, [script, "--help"], { encoding: "utf8" });
+  assert.match(help.stdout.replace(/\s+/g, " "), /--strict returns 1 for an invalid fragment\./);
+
+  const repo1 = newRepo();
+  commit(repo1.root, "docs: bad note", { "changelog.d/bad-12345678.md": "text\n" });
+  assert.equal(check(repo1.root, repo1.base, ["--strict"]).status, 1);
+
+  write(repo1.root, ".github/changelog.json", "{}\n");
+  assert.equal(check(repo1.root, repo1.base, ["--strict"]).status, 2);
+});
+
 test("a supplied invalid fragment fails only the strict check", () => {
   const repo1 = newRepo();
   commit(repo1.root, "feat: source and bad note", {
