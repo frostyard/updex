@@ -1755,8 +1755,8 @@ The packaged modes of the completions and man page are in the
 `updex-suite-switch.service` from `updex.SuiteSwitchUnit()`, and
 `nfpms.contents` installs all 3 (mode 0644) under `/usr/lib/systemd/system`;
 the package does not enable these units (see
-[Auto-update daemon](#auto-update-daemon)). It does start
-`updex-varlink.socket` at boot, with a link in `sockets.target.wants`
+[Auto-update daemon](#auto-update-daemon)). It links
+`updex-varlink.socket` into `sockets.target.wants`
 (`updex/varlink_packaging_contract_test.go`).
 The deb's maintainer scripts are `packaging/deb/postinst` and
 `packaging/deb/prerm` (`updex/deb_postinst_contract_test.go`). `updex/units_hook_contract_test.go`
