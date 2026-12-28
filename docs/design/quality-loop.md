@@ -135,26 +135,22 @@ PR template ──► review rubric ──► CI gates ──► corrections ─
 - **Observe** — the [PR acceptance metric](../specs/pr-acceptance-metric.md)
   summarizes the stream; it informs, never gates. The
   [public metrics index](../metrics/README.md) maps every live signal
-  (CI, nightly, Codecov, PR stream, AI-fix runs, releases) to its public
+  (CI, nightly, Codecov, PR stream, releases) to its public
   source. `.github/auto-qa-tuning.json` turns a sustained regression of the
   metric into tighter guidance or a targeted local check, never a relaxed
   gate.
 
 ## Automation surfaces
 
-- **AI fix requests** — adding the `ai-fix-requested` label to an open
-  issue runs [`ai-fix-requested.yml`](../../.github/workflows/ai-fix-requested.yml),
-  which assigns the issue to GitHub Copilot on the default branch; a
-  maintainer can retry with the workflow's `issue_number` input. The
-  workflow needs the fleet-wide canonical repository secret
-  `COPILOT_ASSIGNMENT_TOKEN` per frostyard/core ADR-0020 (a Copilot-licensed
-  maintainer's user token scoped to this repository: read metadata,
-  read/write Actions, Contents, Issues, Pull requests). It never checks out
-  issue-authored content and grants no permissions to its `GITHUB_TOKEN`;
-  failed assignments stay visibly labeled and can be retried.
 - **Auto-labeling** — the `label` job in `.github/workflows/risk-paths.yml`
   applies documentation, Go, GitHub Actions, and dependency labels per
   `.github/labeler.yml` without removing labels applied by people.
+
+## Issue triage
+
+The `ai-fix-requested` issue handoff is retired ([core ADR-0102](https://github.com/frostyard/core/blob/main/docs/adr/0102-retire-the-ai-fix-requested-issue-handoff.md)).
+The bug report template still applies `bug`. The local CI guard checks
+workflow and label configuration for the retired handoff, not GitHub settings.
 
 ## Human oversight
 
