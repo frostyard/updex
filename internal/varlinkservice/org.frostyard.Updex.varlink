@@ -119,9 +119,8 @@ method EnableFeature(
 ) -> (steps: FeatureSteps)
 
 # Disables a feature: saves the setting and can remove this feature's
-# extension links. With now, it instead unmerges every extension of the
-# system, removes the links and images of this feature's extensions, and
-# refreshes. An extension that another enabled feature uses is not removed. The
+# extension links. With now, it can unmerge extensions, remove this
+# feature's links and images, and refresh. An extension that another enabled feature uses is not removed. The
 # rules of EnableFeature apply here too.
 method DisableFeature(
   feature: string,
