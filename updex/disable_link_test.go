@@ -91,6 +91,31 @@ func TestDisableFeature_AlreadyDisabledRemovesLeftoverLink(t *testing.T) {
 	}
 }
 
+// Two staged files can have the same version when the transfer has more than one
+// target pattern. A link to either one is updex's own.
+func TestDisableFeature_RemovesLinkToEitherFileOfAVersion(t *testing.T) {
+	for _, linked := range []string{"A_2.0.0.raw", "A-2.0.0.raw"} {
+		t.Run(linked, func(t *testing.T) {
+			f, link := disableLinkFixture(t)
+			writeTestFile(t, filepath.Join(f.defDir, "A.transfer"), "[Transfer]\nFeatures=a\nVerify=false\n\n"+
+				"[Source]\nType=url-file\nPath="+f.servers["A"].URL+"\nMatchPattern=A_@v.raw\n\n"+
+				"[Target]\nPath="+f.targetDir+"\nMatchPattern=A_@v.raw A-@v.raw\n")
+			writeTestFile(t, filepath.Join(f.targetDir, "A-2.0.0.raw"), "A image 2.0.0")
+			if err := os.Remove(link); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Join(f.targetDir, linked), link); err != nil {
+				t.Fatal(err)
+			}
+
+			result, err := f.client.DisableFeature(t.Context(), "a", DisableFeatureOptions{})
+			if err != nil || f.linkExists("A") || !slices.Equal(result.RemovedFiles, []string{link}) {
+				t.Errorf("DisableFeature = %+v, %v; want %s removed", result, err, link)
+			}
+		})
+	}
+}
+
 // Whatever else is at the link's path is not known to be updex's: it stays, and
 // a warning says so.
 func TestDisableFeature_LeavesOtherLinks(t *testing.T) {
@@ -112,8 +137,15 @@ func TestDisableFeature_LeavesOtherLinks(t *testing.T) {
 			return filepath.Join(f.targetDir, "mine.raw")
 		}),
 		"image that is gone": symlink(func(f *reqFixture) string { return filepath.Join(f.targetDir, "A_9.0.0.raw") }),
-		"another spelling":   symlink(func(f *reqFixture) string { return f.targetDir + "/./A_2.0.0.raw" }),
-		"regular file":       func(t *testing.T, _ *reqFixture, link string) { writeTestFile(t, link, "mine") },
+		"directory named like an image": symlink(func(f *reqFixture) string {
+			path := filepath.Join(f.targetDir, "A_3.0.0.raw")
+			if err := os.Mkdir(path, 0o755); err != nil {
+				f.t.Fatal(err)
+			}
+			return path
+		}),
+		"another spelling": symlink(func(f *reqFixture) string { return f.targetDir + "/./A_2.0.0.raw" }),
+		"regular file":     func(t *testing.T, _ *reqFixture, link string) { writeTestFile(t, link, "mine") },
 		"directory": func(t *testing.T, _ *reqFixture, link string) {
 			if err := os.Mkdir(link, 0o755); err != nil {
 				t.Fatal(err)

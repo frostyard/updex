@@ -555,9 +555,9 @@ func (c *Client) enableFeature(ctx context.Context, name string, opts EnableFeat
 
 // DisableFeature disables a feature by creating a drop-in configuration file.
 // Without opts.Now it also removes the sysext links that updex made for the
-// feature's staged images, so that the next boot does not merge them (ADR-0028).
-// The images stay, and nothing is unmerged or refreshed. A transfer that another
-// enabled feature activates keeps its link (ADR-0017).
+// feature's staged images (ADR-0028). The images stay, and nothing is unmerged or
+// refreshed. A transfer that another enabled feature activates keeps its link
+// (ADR-0017).
 //
 // Except in a dry run it holds the operation lock; when another updex
 // operation holds it, DisableFeature changes nothing and returns an error that
@@ -882,8 +882,9 @@ func (c *Client) removeOwnLinks(name string, transfers []*config.Transfer, resul
 }
 
 // ownLink reports whether link is a symlink with exactly the target that updex
-// writes for one of the transfer's staged images. It resolves nothing: a link
-// that reaches an image another way is not known to be updex's.
+// writes for one of the transfer's staged images: a regular file in the target
+// directory that any target pattern matches. It resolves nothing: a link that
+// reaches an image another way is not known to be updex's.
 func ownLink(t *config.Transfer, linkDir, link string) (bool, error) {
 	info, err := os.Lstat(link)
 	if err != nil || info.Mode()&os.ModeSymlink == 0 {
@@ -893,20 +894,23 @@ func ownLink(t *config.Transfer, linkDir, link string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	versions, err := sysext.StagedVersionsAt(t, linkDir)
-	if err != nil {
+	patterns, err := version.ParsePatterns(t.Target.Patterns())
+	if len(patterns) == 0 {
 		return false, err
 	}
-	for _, v := range versions {
-		image, err := sysext.StagedImageAt(t, linkDir, v)
-		if err != nil {
-			return false, err
-		}
-		if target == image {
-			return true, nil
-		}
+	dir := t.Target.Path
+	if dir == "" {
+		dir = linkDir
 	}
-	return false, nil
+	name := filepath.Base(target)
+	if _, _, ok := version.ExtractVersionParsed(name, patterns); !ok || target != filepath.Join(dir, name) {
+		return false, nil
+	}
+	image, err := os.Lstat(target)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil && image.Mode().IsRegular(), err
 }
 
 // ErrRefreshFailed reports that the systemd-sysext refresh at the end of

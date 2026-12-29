@@ -106,7 +106,7 @@ image](https://frostyard.org/docs/images/install-update/#roll-back).
 
 ## Stop updates or remove
 
-Stop updates, and stop loading the extension from the next restart on:
+Stop updates:
 
 ```bash
 sudo updex features disable <name>

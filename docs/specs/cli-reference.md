@@ -67,7 +67,7 @@ for file formats, search precedence, and examples.
 updex features list                       # Show features and their origins
 sudo updex features enable docker         # Enable for the next update
 sudo updex features enable docker --now   # Enable and download now
-sudo updex features disable docker        # Stop updates; not merged at the next restart
+sudo updex features disable docker        # Stop updates
 sudo updex features disable docker --now  # Unmerge and remove images now
 sudo updex features disable docker --now --force # If currently merged; reboot required
 sudo updex features update                # Install newest versions
@@ -196,7 +196,7 @@ ones they left alone:
 ### Disable without `--now`
 
 `features disable <name>` saves the setting and removes the feature's links
-from `/var/lib/extensions`, so the next restart does not merge them
+from `/var/lib/extensions`
 ([ADR-0028](../adr/0028-remove-a-features-own-links-on-disable.md)). It unmerges
 and refreshes nothing, and the images stay on disk.
 

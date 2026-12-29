@@ -1525,7 +1525,7 @@ updex features list                     List all features with status (alias: up
 updex features enable <name>            Enable a feature
   --now                                 Download extensions immediately
 updex features disable <name>           Disable a feature (without --now the
-                                         extensions stay merged until a restart)
+                                         extensions stay merged)
   --now                                 Unmerge and remove files immediately
   --force                               Allow removal of merged extensions
 updex features update [FEATURE...]      Download and install new versions for every
