@@ -67,7 +67,7 @@ for file formats, search precedence, and examples.
 updex features list                       # Show features and their origins
 sudo updex features enable docker         # Enable for the next update
 sudo updex features enable docker --now   # Enable and download now
-sudo updex features disable docker        # Stop future updates; stays merged until --now
+sudo updex features disable docker        # Stop updates; not merged at the next restart
 sudo updex features disable docker --now  # Unmerge and remove images now
 sudo updex features disable docker --now --force # If currently merged; reboot required
 sudo updex features update                # Install newest versions
@@ -192,6 +192,25 @@ ones they left alone:
   images, and reported as `<component>: kept: still active through feature(s) b`
   (JSON `kept`). When nothing is left to remove, there is no unmerge and no
   refresh.
+
+### Disable without `--now`
+
+`features disable <name>` saves the setting and removes the feature's links
+from `/var/lib/extensions`, so the next restart does not merge them
+([ADR-0028](../adr/0028-remove-a-features-own-links-on-disable.md)). It unmerges
+and refreshes nothing, and the images stay on disk.
+
+- Only a link that points to a staged image of the feature, exactly as updex
+  writes it, is removed. Anything else at that path stays, with a warning.
+- The link of a transfer stays when another enabled feature activates it, or
+  when it names the feature only in `RequisiteFeatures=`.
+- `removed_files` in JSON lists the links. If a link cannot be checked or
+  removed, the setting is saved and the command fails; run it again.
+- `features enable` alone does not link again. The next `features update` does,
+  unless a rollback record holds the feature.
+
+updex 2.7.0 and older left the link in place, so a feature that they disabled
+is still merged at each restart. Run `features disable <name>` once more.
 
 ### Refresh failure
 

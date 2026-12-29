@@ -106,11 +106,15 @@ image](https://frostyard.org/docs/images/install-update/#roll-back).
 
 ## Stop updates or remove
 
-Stop updates and keep the extension merged:
+Stop updates, and stop loading the extension from the next restart on:
 
 ```bash
 sudo updex features disable <name>
 ```
+
+The downloaded images stay. Updex v2.7.0 and older left the extension loaded
+after a restart. If you turned a feature off with one of them, run the command
+once more.
 
 Remove it now, then reboot:
 

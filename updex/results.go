@@ -234,7 +234,7 @@ func (i InactiveTransfer) Reason() string {
 	return strings.Join(parts, " and ")
 }
 
-// KeptTransfer reports a transfer that a disable with Now did not remove
+// KeptTransfer reports a transfer that a disable did not remove or unlink
 // because another enabled feature still activates it: it is associated with
 // the disabled feature through Features=, and stays active without it (ADR-0017).
 type KeptTransfer struct {
@@ -365,7 +365,7 @@ type FeatureActionResult struct {
 	// feature is disabled, or none of their Features= is enabled. They are
 	// downloaded when the missing feature is enabled. See InactiveTransfer.
 	Inactive []InactiveTransfer `json:"inactive,omitzero"`
-	// Kept lists, for a disable with Now, the transfers that were not removed
+	// Kept lists, for a disable, the transfers that were not removed or unlinked
 	// (in a dry run: would not be) because another enabled feature still
 	// activates them. Their links, images and merged state are untouched. See
 	// KeptTransfer.

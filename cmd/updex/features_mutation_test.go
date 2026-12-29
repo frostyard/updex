@@ -601,6 +601,7 @@ func TestRunFeaturesDisable(t *testing.T) {
 		// staged seeds testext_1.0.0.raw in the target dir; active also
 		// points the CurrentSymlink at it so the SDK treats it as merged.
 		staged, active bool
+		prepare        func(t *testing.T, fx *featureCLIFixture)
 		flags          featureCLIFlags
 		refreshErr     error
 		wantErr        string
@@ -738,7 +739,7 @@ func TestRunFeaturesDisable(t *testing.T) {
 			scope:     "definitions",
 			staged:    true,
 			flags:     featureCLIFlags{},
-			wantOut:   []string{"Feature 'testfeature' disabled.\n", "Its extensions stay installed and merged. Run 'updex features disable testfeature --now' to remove them.\n"},
+			wantOut:   []string{"Feature 'testfeature' disabled.\n", "Downloaded images stay on disk. Run 'updex features disable testfeature --now' to remove them.\n"},
 			wantNoOut: []string{"unmerged", "Removed", "Warning:", "features update"},
 			check: func(t *testing.T, fx *featureCLIFixture, _ string, runner *sysext.MockRunner) {
 				content, err := os.ReadFile(fx.dropInPath(""))
@@ -755,11 +756,26 @@ func TestRunFeaturesDisable(t *testing.T) {
 			},
 		},
 		{
+			name:   "removes the extension link when --now is absent",
+			scope:  "definitions",
+			staged: true,
+			prepare: func(t *testing.T, fx *featureCLIFixture) {
+				if err := os.Symlink(fx.stagedImage(), filepath.Join(fx.sysextDir, "testext.raw")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantOut: []string{"Feature 'testfeature' disabled.\n", "Removed 1 file(s):\n", "What is merged stays merged until a restart or a systemd-sysext refresh.\n", "Downloaded images stay on disk."},
+			check: func(t *testing.T, fx *featureCLIFixture, _ string, _ *sysext.MockRunner) {
+				assertNotExists(t, filepath.Join(fx.sysextDir, "testext.raw"), "extension link")
+				assertExists(t, fx.stagedImage(), "staged image")
+			},
+		},
+		{
 			name:      "--force without --now keeps files and prints the true hint",
 			scope:     "definitions",
 			staged:    true,
 			flags:     featureCLIFlags{force: true},
-			wantOut:   []string{"Feature 'testfeature' disabled.\n", "Its extensions stay installed and merged. Run 'updex features disable testfeature --now' to remove them.\n"},
+			wantOut:   []string{"Feature 'testfeature' disabled.\n", "Downloaded images stay on disk. Run 'updex features disable testfeature --now' to remove them.\n"},
 			wantNoOut: []string{"Reboot required", "features update"},
 			check: func(t *testing.T, fx *featureCLIFixture, _ string, _ *sysext.MockRunner) {
 				assertExists(t, fx.stagedImage(), "staged image")
@@ -922,6 +938,9 @@ func TestRunFeaturesDisable(t *testing.T) {
 			}
 			if tt.staged {
 				fx.stageInstalled(t, tt.active)
+			}
+			if tt.prepare != nil {
+				tt.prepare(t, fx)
 			}
 			runner := &sysext.MockRunner{RefreshErr: tt.refreshErr}
 			flags.runner = runner

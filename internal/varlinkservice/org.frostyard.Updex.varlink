@@ -118,14 +118,15 @@ method EnableFeature(
   allowInteractiveAuthentication: ?bool
 ) -> (steps: FeatureSteps)
 
-# Disables a feature: saves the setting and, with now, unmerges every extension of
-# the system, removes the links and images of this feature's extensions, and
+# Disables a feature: saves the setting and removes the links that updex made for
+# this feature's extensions. With now, it instead unmerges every extension of the
+# system, removes the links and images of this feature's extensions, and
 # refreshes. An extension that another enabled feature uses is not removed. The
 # rules of EnableFeature apply here too.
 method DisableFeature(
   feature: string,
   # Also unmerges, removes and refreshes, in the same call and with the same
-  # permission. Defaults to false: only the setting is saved.
+  # permission. Defaults to false: images stay, and so does what is merged.
   now: ?bool,
   # Lets now remove extensions that are active. Defaults to false: the reply is
   # then the error ExtensionsActive.

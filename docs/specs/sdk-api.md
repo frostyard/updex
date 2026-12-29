@@ -598,9 +598,9 @@ func (c *Client) EnableFeature(ctx context.Context, name string, opts EnableFeat
 func (c *Client) DisableFeature(ctx context.Context, name string, opts DisableFeatureOptions) (*FeatureActionResult, error)
 ```
 
-Enable creates a drop-in file setting `Enabled=true`. With `Now: true`, it downloads extensions via the same `installTransfers` pipeline as `UpdateFeatures`, so the feature's transfers link together (all or none; the first own failure is returned as `failed to download <component>: …`); a component whose newest image is already staged and current is not re-downloaded, but its sysext link is restored if it is missing, dangling, or points at another image (`Linked staged version <version> for <component>` — reported through the progress reporter, not the result). Disable creates a drop-in setting `Enabled=false`. Without `Now`, that is all it does: the staged images and the `/var/lib/extensions` links stay and the extensions stay merged (`features update` and the daemon skip disabled features, so they do not remove anything). The result then has no `RemovedFiles` and `NextActionMessage` is `Feature '<name>' disabled. Its extensions stay installed and merged; run 'updex features disable <name> --now' to remove them.`
+Enable creates a drop-in file setting `Enabled=true`. With `Now: true`, it downloads extensions via the same `installTransfers` pipeline as `UpdateFeatures`, so the feature's transfers link together (all or none; the first own failure is returned as `failed to download <component>: …`); a component whose newest image is already staged and current is not re-downloaded, but its sysext link is restored if it is missing, dangling, or points at another image (`Linked staged version <version> for <component>` — reported through the progress reporter, not the result). Disable creates a drop-in setting `Enabled=false`. Without `Now`, it then removes the sysext links that updex made for the feature's staged images ([ADR-0028](../adr/0028-remove-a-features-own-links-on-disable.md); the rules are in the [CLI reference](cli-reference.md#disable-without---now)) and does nothing else: the images stay, and what is merged stays merged until a restart or a refresh. `RemovedFiles` lists the links (in a dry run with ` (would remove)`), and `Kept` the transfers that another enabled feature activates. A link that cannot be checked or removed is an error, with the setting saved and `StepUnlink` in `Steps.Failed`.
 
-In dry-run mode, enable/disable skip writing drop-ins and skip sysext/filesystem mutations. `EnableFeature` with `Now: true` records the active transfer components as would-download entries without fetching manifests or resolving exact versions. `DisableFeature` with `Now: true` still checks active versions for force-safety, then records component-level would-remove entries instead of deleting files.
+In dry-run mode, enable/disable skip writing drop-ins and skip sysext/filesystem mutations. `EnableFeature` with `Now: true` records the active transfer components as would-download entries without fetching manifests or resolving exact versions. `DisableFeature` with `Now: true` still checks active versions for force-safety, then records component-level would-remove entries instead of deleting files; without `Now` it records the links it would remove.
 
 **`EnableFeature{Now}` and the activation rule.** Only the transfers that are active with the feature enabled (the loaded domain's enabled set plus `name`) are downloaded and linked, through the same `installTransfers` call. Every other associated transfer is reported in `FeatureActionResult.Inactive` (also in a dry run), with no download and no link, and `NextActionMessage` ends `; not downloaded, waiting for another feature: <component> waits for feature(s) <names>` (or `needs one of features: <names>`). So `enable maild --now` leaves a transfer `Features=maild` `RequisiteFeatures=lodge` waiting while `lodge` is disabled, and a later `enable lodge --now` installs it. When no associated transfer is active, nothing is installed and no refresh runs. `pendingActivationLinks` and `refreshGateFor` get the active transfers as the operation's own links.
 
@@ -610,7 +610,7 @@ In dry-run mode, enable/disable skip writing drop-ins and skip sysext/filesystem
 
 **Refusals.** `errors.Is` finds `ErrFeatureNotFound`, `ErrFeatureMasked`, `ErrExtensionsActive` (`DisableFeature{Now}` without `Force` would remove an extension that is active or whose state is unknown) and `ErrRefreshBlocked` (the refresh after the unmerge would not be safe). Nothing was changed then.
 
-**Steps.** `FeatureActionResult.Steps` lists the steps that ended without an error and those that failed (`Failed`, the `Step…` constants), also after an error. It is not in the JSON of the result; the Varlink service sends it ([FeatureSteps](#featuresteps)). A link that cannot be removed is a failed step (`StepUnlink`), although the method only warns about it. A dry run does no steps.
+**Steps.** `FeatureActionResult.Steps` lists the steps that ended without an error and those that failed (`Failed`, the `Step…` constants), also after an error. It is not in the JSON of the result; the Varlink service sends it ([FeatureSteps](#featuresteps)). A link that cannot be removed is a failed step (`StepUnlink`), although with `Now` the method only warns about it. A dry run does no steps.
 
 Both methods reject missing or masked features before writing drop-ins. The drop-in target directory depends on where the feature file was discovered (`config.ComponentOfPath(f.FilePath)`): a feature found under a `sysupdate.<name>.d/` component writes to `/etc/sysupdate.<name>.d/<feature>.feature.d/00-updex.conf` (via `config.EtcComponentDir(name)`); a feature from the legacy default directory or a `ClientConfig.Definitions` override keeps the original `/etc/sysupdate.d/<feature>.feature.d/00-updex.conf` path. Dry-run returns that would-be path but leaves `FeatureActionResult.DropIn` empty because no file was written.
 
@@ -950,7 +950,7 @@ type FeatureActionResult struct {
 
     PendingActivations []PendingActivation `json:"pending_activations,omitzero"` // other sysexts the refresh activates (see Refresh warning)
     Inactive           []InactiveTransfer  `json:"inactive,omitzero"`            // enable: transfers not downloaded because they are not active (see Activation rule)
-    Kept               []KeptTransfer      `json:"kept,omitzero"`                // disable --now: transfers not removed because another enabled feature still activates them
+    Kept               []KeptTransfer      `json:"kept,omitzero"`                // disable: transfers not removed because another enabled feature still activates them
 
     Steps FeatureSteps `json:"-"` // what was done and what failed (see FeatureSteps)
 }
@@ -963,7 +963,7 @@ type InactiveTransfer struct {
 }
 // Reason() renders it: "waits for feature(s) lodge", "needs one of features: maild", or both joined by "and".
 
-// KeptTransfer: a transfer disable --now did not remove.
+// KeptTransfer: a transfer that a disable did not remove.
 type KeptTransfer struct {
     Component     string   `json:"component"`
     ActiveThrough []string `json:"active_through"` // the other enabled features of its Features=

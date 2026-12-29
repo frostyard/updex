@@ -306,7 +306,18 @@ func TestChangeRepliesSayWhatWasDoneAndWhatFailed(t *testing.T) {
 			wantName: failed, want: `"failed":["save"]`, wantMessage: "The setting of the feature could not be saved.",
 		},
 
-		{name: "setting", method: "DisableFeature", prepare: active, want: saved},
+		{name: "setting", method: "DisableFeature", want: saved},
+		{name: "setting and link", method: "DisableFeature", prepare: active, want: saved + `,"removed_files":["LINKS/a.raw"]`},
+		{
+			name: "link cannot be checked", method: "DisableFeature",
+			prepare: then(installed, func(h *limitHost) {
+				if err := os.RemoveAll(h.images); err != nil {
+					h.t.Fatal(err)
+				}
+				h.write(h.images, "not a directory")
+			}),
+			wantName: failed, want: saved + `,"failed":["unlink"]`, wantMessage: noUnlink,
+		},
 		{name: "removed", method: "DisableFeature", options: now, prepare: installed, want: saved + "," + gone + `,"refreshed":true`},
 		{name: "active and forced", method: "DisableFeature", options: force, prepare: active, want: saved + "," + gone + `,"refreshed":true`},
 		{
