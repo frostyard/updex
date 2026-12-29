@@ -265,6 +265,8 @@ func runFeaturesDisable(cmd *cobra.Command, args []string) error {
 			if result.DryRun {
 				fmt.Printf("[DRY RUN] %s\n", result.NextActionMessage)
 				printKeptTransfers(result.Kept)
+			} else if !opts.Now && (opts.Component != "" || definitions != "") {
+				fmt.Println(result.NextActionMessage)
 			} else {
 				fmt.Printf("Feature '%s' disabled.\n", result.Feature)
 				if result.Unmerged {

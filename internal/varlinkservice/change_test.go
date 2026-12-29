@@ -307,7 +307,18 @@ func TestChangeRepliesSayWhatWasDoneAndWhatFailed(t *testing.T) {
 		},
 
 		{name: "setting", method: "DisableFeature", want: saved},
-		{name: "setting and link", method: "DisableFeature", prepare: active, want: saved + `,"removed_files":["LINKS/a.raw"]`},
+		{
+			name: "setting and link for a feature discovered in a component", method: "DisableFeature",
+			prepare: func(h *limitHost) {
+				dir := filepath.Join(filepath.Dir(h.definitions), "sysupdate.demo.d")
+				if err := os.Rename(h.definitions, dir); err != nil {
+					h.t.Fatal(err)
+				}
+				h.definitions = dir
+				active(h)
+			},
+			want: saved + `,"removed_files":["LINKS/a.raw"]`,
+		},
 		{
 			name: "link cannot be checked", method: "DisableFeature",
 			prepare: then(installed, func(h *limitHost) {

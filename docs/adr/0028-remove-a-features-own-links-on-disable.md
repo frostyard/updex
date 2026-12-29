@@ -8,16 +8,19 @@
 
 `features disable` without `--now` only wrote `Enabled=false`. systemd-sysext
 does not read that setting: it merges what is linked in `/var/lib/extensions`.
-So the extension of a disabled feature was merged again at every restart.
+A link left in place can cause a disabled feature's extension to merge again.
 
 ## Decision
 
-`DisableFeature` without `Now` also removes the feature's own sysext links,
-after it has saved the setting.
+In the default domain, `DisableFeature` without `Now` also removes the
+feature's own sysext links after saving the setting. With a component or
+an explicit definitions directory, it only saves the setting: that domain
+cannot see every transfer that may use a link.
 
 - A link is the feature's own when the transfer has the feature in `Features=`,
-  no other enabled feature activates it (ADR-0017), and the link's target is
-  exactly the path that updex writes for one of the transfer's staged images.
+  the transfer is inactive with the feature disabled (ADR-0017), and the link's
+  target is exactly the path that updex writes for one of the transfer's staged
+  images.
 - A relative target counts from the link's directory.
 - Anything else stays, with a warning.
 - Images stay, and nothing is unmerged or refreshed.
@@ -29,8 +32,8 @@ after it has saved the setting.
 
 - A disabled feature whose link was removed is not merged through that link at
   the next restart.
-- A feature that was disabled before this change keeps its link until someone
-  disables it again. Nothing cleans it up automatically.
+- Disabling a feature again in the default domain can remove a link left by
+  an older release.
 - A link to an image of another suite, or one that a person wrote differently,
   stays even when it leads to an image that updex downloaded.
 

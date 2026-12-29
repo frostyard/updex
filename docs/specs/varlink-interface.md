@@ -73,7 +73,8 @@ A reply without an error does not always mean that the new versions run now:
 
 The methods run the same code as `updex features enable` and `updex features
 disable`, under the same lock. A call is one operation with one polkit question,
-also with `now`.
+also with `now`. The service uses the whole-host domain; there is no
+`component` parameter.
 
 The reply is `steps`: what the call did and what failed, and nothing else. A
 field that is absent means that the step was not done, or that it failed.

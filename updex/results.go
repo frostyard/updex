@@ -365,10 +365,8 @@ type FeatureActionResult struct {
 	// feature is disabled, or none of their Features= is enabled. They are
 	// downloaded when the missing feature is enabled. See InactiveTransfer.
 	Inactive []InactiveTransfer `json:"inactive,omitzero"`
-	// Kept lists, for a disable, the transfers that were not removed or unlinked
-	// (in a dry run: would not be) because another enabled feature still
-	// activates them. Their links, images and merged state are untouched. See
-	// KeptTransfer.
+	// Kept lists transfers left alone because they remain active, for a disable
+	// with Now or one in the default domain. See KeptTransfer.
 	Kept []KeptTransfer `json:"kept,omitzero"`
 	// RefreshError is set when every requested filesystem change succeeded
 	// but the final `systemd-sysext refresh` failed. Success is false and

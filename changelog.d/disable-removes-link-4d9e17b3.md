@@ -1,3 +1,3 @@
 ### Fixed
-- `updex features disable` now also removes the link through which the extension was loaded again after every restart. The downloaded images stay on disk.
-- **If you turned a feature off before this release and its extension is still loaded after a restart, run `updex features disable <name>` once more and restart.**
+- A whole-host `updex features disable` now removes the feature's own extension links without deleting images. With `--component` or `-C` and no `--now`, links still stay.
+- To clean up a link left by an older release, run `updex features disable <name>` again without `--component` or `-C`.

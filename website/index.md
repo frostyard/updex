@@ -112,8 +112,8 @@ Stop updates:
 sudo updex features disable <name>
 ```
 
-The downloaded images stay. Updex v2.7.0 and older left the extension's link in place. If you turned a feature off with one of them, run the command
-once more.
+This removes the feature's own extension links but keeps the downloaded images.
+With `--component` or `-C`, the links also stay.
 
 Remove it now, then reboot:
 

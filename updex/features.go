@@ -555,10 +555,9 @@ func (c *Client) enableFeature(ctx context.Context, name string, opts EnableFeat
 }
 
 // DisableFeature disables a feature by creating a drop-in configuration file.
-// Without opts.Now it also removes the sysext links that updex made for the
-// feature's staged images (ADR-0028). The images stay, and nothing is unmerged or
-// refreshed. A transfer that another enabled feature activates keeps its link
-// (ADR-0017).
+// In the default domain, without opts.Now it also removes the feature's own
+// sysext links (ADR-0028). A component or definitions override leaves every
+// link in place without opts.Now.
 //
 // Except in a dry run it holds the operation lock; when another updex
 // operation holds it, DisableFeature changes nothing and returns an error that
@@ -607,12 +606,15 @@ func (c *Client) disableFeature(ctx context.Context, name string, opts DisableFe
 	// (ADR-0017): the disable removes only what it makes inactive.
 	split := splitFeatureTransfers(features, transfers, name, false)
 	featureTransfers := split.inactiveTransfers()
-	result.Kept = split.keptTransfers(features, name)
-	for _, k := range result.Kept {
-		c.msg("%s/%s: kept: still active through feature(s) %s", name, k.Component, strings.Join(k.ActiveThrough, ", "))
-	}
-
 	willRemoveFiles := opts.Now
+	// A scoped domain cannot see every transfer that may use a link.
+	willRemoveLinks := !opts.Now && opts.Component == "" && c.config.Definitions == ""
+	if willRemoveFiles || willRemoveLinks {
+		result.Kept = split.keptTransfers(features, name)
+		for _, k := range result.Kept {
+			c.msg("%s/%s: kept: still active through feature(s) %s", name, k.Component, strings.Join(k.ActiveThrough, ", "))
+		}
+	}
 
 	// Check merge state BEFORE any destructive operations
 	if willRemoveFiles && len(featureTransfers) > 0 {
@@ -670,8 +672,7 @@ func (c *Client) disableFeature(ctx context.Context, name string, opts DisableFe
 	// on the host needs a newer image than the running one, the refresh cannot
 	// run safely, and this refusal comes before anything changes: no
 	// drop-in, no unmerge, no file removal, no refresh. The operator runs the
-	// command without --now instead, which removes only this feature's links
-	// and leaves the others for the next boot.
+	// command without --now instead.
 	//
 	// A feature with no transfers has nothing to unmerge and nothing to
 	// refresh, so the preflight does not run for it: there is no reason to
@@ -701,9 +702,9 @@ func (c *Client) disableFeature(ctx context.Context, name string, opts DisableFe
 		result.Steps.DropIn = dropInFile
 	}
 
-	// Without --now, remove only the feature's own links. The setting is saved
-	// first, so a repeated disable can finish what fails here.
-	if !opts.Now {
+	// The setting is saved first, so a repeated disable can finish what fails
+	// here.
+	if willRemoveLinks {
 		if err := c.removeOwnLinks(name, featureTransfers, result); err != nil {
 			result.Steps.fail(StepUnlink)
 			result.Error = err.Error()
@@ -814,7 +815,9 @@ func (c *Client) disableFeature(ctx context.Context, name string, opts DisableFe
 		result.NextActionMessage = fmt.Sprintf("Dry run complete. Would disable feature '%s'", name)
 		if willRemoveFiles && !nothingToRemove {
 			result.NextActionMessage += " and remove extension files"
-		} else if !opts.Now && len(result.RemovedFiles) > 0 {
+		} else if !willRemoveFiles && !willRemoveLinks {
+			result.NextActionMessage += ". No extension link would be removed."
+		} else if willRemoveLinks && len(result.RemovedFiles) > 0 {
 			result.NextActionMessage += fmt.Sprintf(" and remove %d extension link(s)", len(result.RemovedFiles))
 		}
 	} else if nothingToRemove {
@@ -823,6 +826,8 @@ func (c *Client) disableFeature(ctx context.Context, name string, opts DisableFe
 		result.NextActionMessage = fmt.Sprintf("Feature '%s' disabled and files removed. Reboot required for changes to take effect.", name)
 	} else if willRemoveFiles {
 		result.NextActionMessage = fmt.Sprintf("Feature '%s' disabled and %d extension file(s) removed.", name, len(result.RemovedFiles))
+	} else if !willRemoveLinks {
+		result.NextActionMessage = fmt.Sprintf("Feature '%s' disabled. No extension link was removed.", name)
 	} else {
 		links := "No extension link was removed."
 		if len(result.RemovedFiles) > 0 {

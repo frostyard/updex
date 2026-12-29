@@ -195,19 +195,20 @@ ones they left alone:
 
 ### Disable without `--now`
 
-`features disable <name>` saves the setting and removes the feature's links
-from `/var/lib/extensions`
-([ADR-0028](../adr/0028-remove-a-features-own-links-on-disable.md)). It unmerges
-and refreshes nothing, and the images stay on disk.
+`features disable <name>` saves the setting. A whole-host disable also removes
+the feature's own links from `/var/lib/extensions`
+([ADR-0028](../adr/0028-remove-a-features-own-links-on-disable.md)). With
+`--component` or `-C` (`--definitions`), it removes no links. It unmerges and
+refreshes nothing, and the images stay on disk.
 
 - Only a link that points to a staged image of the feature, exactly as updex
   writes it, is removed. Anything else at that path stays, with a warning.
-- The link of a transfer stays when another enabled feature activates it, or
-  when it names the feature only in `RequisiteFeatures=`.
+- The link of a transfer stays when the transfer remains active, or when it
+  names the feature only in `RequisiteFeatures=`.
 - `removed_files` in JSON lists the links. If a link cannot be checked or
   removed, the command fails; run it again.
 
-updex 2.7.0 and older left the link in place. Run `features disable <name>` once more.
+To remove links left by an older release, run the whole-host command again.
 
 ### Refresh failure
 
