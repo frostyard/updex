@@ -207,8 +207,7 @@ and refreshes nothing, and the images stay on disk.
 - `removed_files` in JSON lists the links. If a link cannot be checked or
   removed, the command fails; run it again.
 
-updex 2.7.0 and older left the link in place, so a feature that they disabled
-is still merged at each restart. Run `features disable <name>` once more.
+updex 2.7.0 and older left the link in place. Run `features disable <name>` once more.
 
 ### Refresh failure
 
