@@ -1501,18 +1501,51 @@ The units and the policy are files in `packaging/`. They do not come from
 
 ### System image service
 
-The hidden `updex system-image-server` command wraps the snosi stager, not the
-extension SDK ([ADR-0027](../adr/0027-run-the-system-image-stager-over-varlink.md)).
-It expects one accepted Unix stream on descriptor 3, a root service with
-journal output, and a polkit policy for `org.frostyard.SystemImage.upgrade`.
-It calls `/usr/libexec/bootc-update-stage` with no arguments. The service and
-snosi's timer must use the same stager and `/run/snosi` lock.
+The hidden `updex system-image-server` command serves snosi, not the extension
+SDK ([ADR-0027](../adr/0027-run-the-system-image-stager-over-varlink.md)). It
+expects one accepted Unix stream on descriptor 3. snosi owns the socket,
+units, polkit policy and client contract; updex does not install them.
 
-The command handles one direct `org.frostyard.SystemImage.Upgrade` call per
-connection. snosi supplies the socket, service, policy and client contract;
-updex does not install them. The journal records why a polkit check did not
-authorize the call. The service does not time out the stager or stop it when
-the client leaves after start.
+- `org.frostyard.SystemImage.Upgrade` requires `more` and asks about
+  `org.frostyard.SystemImage.upgrade` before running the fixed
+  `/usr/libexec/bootc-update-stage` with no arguments. The stager locks itself.
+- `org.frostyard.SystemImage.RollBack` replies once and asks about
+  `org.frostyard.SystemImage.roll-back`, a separate action whose snosi defaults
+  are `auth_admin` in all sessions. Both methods accept optional
+  `allowInteractiveAuthentication` (default false); UID 0 bypasses polkit.
+  See [ADR-0029](../adr/0029-select-a-system-image-instead-of-toggling-rollback.md).
+
+`RollBack` requires `targetDigest`, the `sha256:` image digest of the wanted
+next boot, from either `status.rollback.image.imageDigest` or
+`status.booted.image.imageDigest` in `bootc status --format json`. Clients read
+live status and warn about discarding a staged update **before** allowing
+polkit to ask. If the user agrees, the client supplies `expectedStagedDigest`
+from `status.staged.image.imageDigest`; omission never permits discarding an
+update. Digests are only compared, never passed to bootc.
+
+After authorization, the service takes `/run/snosi/update-stage.lock` with a
+non-blocking `flock` and reads bootc status. It returns `Busy` if another run
+holds the lock. It toggles only when the boot order differs, and only when no
+staged update exists or its digest matches the user's confirmation. An
+ambiguous or stale target, an unconfirmed stage, or an otherwise satisfied
+boot order with an unlocked stage that could still apply returns
+`StateChanged` without toggling. An already satisfied request returns
+`changed: false` and leaves a download-only stage alone. Selecting the
+booted digest cancels a pending rollback; replaying a request after booting
+the desired image does not queue the image just left.
+
+The lock is held through `bootc rollback` and a second status read, including
+a read after a nonzero exit. Success after a toggle requires unchanged booted
+and rollback digests, the requested `rollbackQueued` value, and no staged
+deployment. The reply reports `changed`, `rollbackQueued` and
+`discardedStagedUpdate`. `Failed` does not prove nothing changed; neither does
+a lost connection. Refresh status; never auto-retry. The lock coordinates
+with the stager and `snosi-stream`, not an administrator running bootc by hand.
+`RollBack` does not rewrite the stager's historical result or reboot the host.
+
+The journal records authorization and command failures. A call disconnected
+before mutation does not start one; a started run is not timed out or stopped
+because of the client. A status probe has its own timeout and output limit.
 
 ## CLI Commands
 

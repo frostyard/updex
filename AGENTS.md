@@ -225,7 +225,7 @@ The package and file map, data flows and design rationale are in
   `dirmode.MkdirAll`; the per-user catalog list cache does not), `fault` (error
   classes), `varlinkservice` (the extension Varlink interface),
   `varlinkpeer` (kernel peer identity and polkit), `systemimage` (snosi stager
-  service), `retry`, `httpclient`, `testutil`
+  and rollback service), `retry`, `httpclient`, `testutil`
 - `packaging/` — the Varlink units and the polkit policy
 - `tests/e2e/`, `docs/`, `scripts/`
 

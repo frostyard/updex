@@ -1,4 +1,4 @@
-// Package systemimage serves snosi's system-image upgrade over one accepted
+// Package systemimage serves snosi's system-image operations over one accepted
 // connection. It does not update extensions or decide how to stage an image.
 package systemimage
 
@@ -20,9 +20,11 @@ import (
 )
 
 const (
-	interfaceName = "org.frostyard.SystemImage"
-	actionUpgrade = interfaceName + ".upgrade"
-	upgradeMethod = interfaceName + ".Upgrade"
+	interfaceName  = "org.frostyard.SystemImage"
+	actionUpgrade  = interfaceName + ".upgrade"
+	actionRollback = interfaceName + ".roll-back"
+	upgradeMethod  = interfaceName + ".Upgrade"
+	rollbackMethod = interfaceName + ".RollBack"
 
 	standardError          = "org.varlink.service."
 	errPermissionDenied    = standardError + "PermissionDenied"
@@ -57,15 +59,19 @@ type result struct {
 	Message  string   `json:"message"`
 }
 
-// Serve handles at most one Upgrade on conn. The caller owns the descriptor;
-// Serve shuts down the connection before returning. Once started, the stager
-// is independent of the connection and has no runtime deadline here.
+// Serve handles at most one call on conn. The caller owns the descriptor;
+// Serve shuts down the connection before returning. A started mutation runs
+// independently of the connection.
 func Serve(ctx context.Context, conn *net.UnixConn, journal *log.Logger) error {
-	s := service{journal: journal, command: stagerCommand, identify: varlinkpeer.IdentifyWithPIDFD, authorize: varlinkpeer.AskPolkit}
+	s := service{
+		journal: journal, command: stagerCommand, identify: varlinkpeer.IdentifyWithPIDFD, authorize: varlinkpeer.AskPolkit,
+		rollback: rollbackRunner{runDir: snosiRunDir, command: bootcCommand},
+	}
 	return s.serve(ctx, conn)
 }
 
 type service struct {
+	rollback  rollbackRunner
 	journal   *log.Logger
 	command   func() *exec.Cmd
 	identify  func(*net.UnixConn) (*varlinkpeer.Peer, error)
@@ -118,7 +124,26 @@ func (s service) serve(ctx context.Context, conn *net.UnixConn) error {
 		_, err = conn.Write(append(data, 0))
 		return err
 	}
-	if req.Method != upgradeMethod {
+	var action string
+	var interactive bool
+	var invalid string
+	var wanted rollbackOptions
+	switch req.Method {
+	case upgradeMethod:
+		if !req.More {
+			return write(reply{Error: standardError + "ExpectedMore", Parameters: struct{}{}})
+		}
+		action = actionUpgrade
+		var valid bool
+		interactive, valid = interactiveOption(req.Parameters)
+		if !valid {
+			invalid = "parameters"
+		}
+	case rollbackMethod:
+		action = actionRollback
+		wanted, invalid = parseRollbackOptions(req.Parameters)
+		interactive = wanted.interactive
+	default:
 		name := ""
 		if dot := strings.LastIndexByte(req.Method, '.'); dot >= 0 {
 			name = req.Method[:dot]
@@ -128,19 +153,15 @@ func (s service) serve(ctx context.Context, conn *net.UnixConn) error {
 		}
 		return write(reply{Error: standardError + "InterfaceNotFound", Parameters: map[string]string{"interface": name}})
 	}
-	if !req.More {
-		return write(reply{Error: standardError + "ExpectedMore", Parameters: struct{}{}})
-	}
-	interactive, valid := interactiveOption(req.Parameters)
-	if !valid {
-		return write(reply{Error: standardError + "InvalidParameter", Parameters: map[string]string{"parameter": "parameters"}})
+	if invalid != "" {
+		return write(reply{Error: standardError + "InvalidParameter", Parameters: map[string]string{"parameter": invalid}})
 	}
 
 	gone, err := varlinkpeer.WatchHangup(conn)
 	if err != nil {
 		return err
 	}
-	if err := s.permit(ctx, conn, gone, interactive); err != nil {
+	if err := s.permit(ctx, conn, gone, action, interactive); err != nil {
 		if ctx.Err() != nil || varlinkpeer.HungUp(conn) {
 			return nil
 		}
@@ -149,6 +170,17 @@ func (s service) serve(ctx context.Context, conn *net.UnixConn) error {
 			name = errInteractionRequired
 		}
 		return write(reply{Error: name, Parameters: struct{}{}})
+	}
+
+	mayStart := func() bool {
+		// A watcher can be late when a disconnect races with authorization.
+		return ctx.Err() == nil && !varlinkpeer.HungUp(conn)
+	}
+	if action == actionRollback {
+		if answer := s.rollback.run(s.journal, wanted, mayStart); answer != nil && mayStart() {
+			return write(*answer)
+		}
+		return nil
 	}
 
 	// Only this goroutine writes progress. A stuck or lost connection cannot
@@ -187,10 +219,7 @@ func (s service) serve(ctx context.Context, conn *net.UnixConn) error {
 		queue <- step // only the stager's stdout copier publishes after this call
 	}
 	publish(progress{"preparing", "Preparing to check for a system image update."})
-	answer := s.stage(s.command(), publish, func() bool {
-		// A watcher can be late when a disconnect races with authorization.
-		return ctx.Err() == nil && !varlinkpeer.HungUp(conn)
-	})
+	answer := s.stage(s.command(), publish, mayStart)
 	close(queue)
 	if <-done && answer != nil && ctx.Err() == nil {
 		return write(*answer)
@@ -218,14 +247,14 @@ func interactiveOption(raw json.RawMessage) (interactive, valid bool) {
 	return interactive, true
 }
 
-func (s service) permit(ctx context.Context, conn *net.UnixConn, gone <-chan struct{}, interactive bool) error {
+func (s service) permit(ctx context.Context, conn *net.UnixConn, gone <-chan struct{}, action string, interactive bool) error {
 	peer, err := s.identify(conn)
 	if err != nil {
 		s.journal.Printf("cannot identify the system image caller: %v", err)
 		return err
 	}
 	defer peer.Close()
-	s.journal.Printf("system image upgrade requested by user %d (process %d)", peer.UID, peer.PID)
+	s.journal.Printf("%s requested by user %d (process %d)", action, peer.UID, peer.PID)
 	if peer.UID == 0 {
 		return nil
 	}
@@ -238,12 +267,12 @@ func (s service) permit(ctx context.Context, conn *net.UnixConn, gone <-chan str
 		case <-question.Done():
 		}
 	}()
-	err = s.authorize(question, peer, actionUpgrade, interactive)
+	err = s.authorize(question, peer, action, interactive)
 	if err == nil {
 		err = question.Err()
 	}
 	if err != nil {
-		s.journal.Printf("system image upgrade not authorized: %v", err)
+		s.journal.Printf("%s not authorized: %v", action, err)
 	}
 	return err
 }
