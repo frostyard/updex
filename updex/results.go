@@ -407,8 +407,7 @@ const (
 // FeatureSteps lists the steps of an enable or a disable that ended without an
 // error, and those that failed. A field without a value means that the step was
 // not done, or that it failed. It says nothing else about the host: not which extensions are
-// merged, and not whether another drop-in overrides the saved setting. A dry
-// run does no steps.
+// merged, and not whether another drop-in overrides the saved setting.
 type FeatureSteps struct {
 	// DropIn is the file in which the setting was saved.
 	DropIn string `json:"drop_in,omitempty"`

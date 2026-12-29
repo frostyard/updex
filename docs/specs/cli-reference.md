@@ -205,9 +205,7 @@ and refreshes nothing, and the images stay on disk.
 - The link of a transfer stays when another enabled feature activates it, or
   when it names the feature only in `RequisiteFeatures=`.
 - `removed_files` in JSON lists the links. If a link cannot be checked or
-  removed, the setting is saved and the command fails; run it again.
-- `features enable` alone does not link again. The next `features update` does,
-  unless a rollback record holds the feature.
+  removed, the command fails; run it again.
 
 updex 2.7.0 and older left the link in place, so a feature that they disabled
 is still merged at each restart. Run `features disable <name>` once more.

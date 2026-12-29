@@ -33,8 +33,6 @@ after it has saved the setting.
   disables it again. Nothing cleans it up automatically.
 - A link to an image of another suite, or one that a person wrote differently,
   stays even when it leads to an image that updex downloaded.
-- `features enable` alone does not bring the link back; the next update does,
-  unless a rollback record holds the feature.
 
 ## Alternatives considered
 

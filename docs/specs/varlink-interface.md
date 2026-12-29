@@ -100,8 +100,6 @@ The reply does not say:
   or when another enabled feature still uses it. The journal has the reason;
 - which old images the cleanup after an installation removed.
 
-Without `now`, both methods only save the setting.
-
 ### Errors
 
 | Error | Parameters | Meaning |
