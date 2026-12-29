@@ -35,6 +35,7 @@ type wireReply struct {
 		Outcomes []string
 		Step     string
 		Message  string
+		rollbackResult
 	}
 }
 
@@ -137,7 +138,7 @@ func TestCapsAndFlagsBeforeAuthorization(t *testing.T) {
 		{"oneway with more", `{"method":"org.frostyard.SystemImage.Upgrade","oneway":true,"more":true}`, "", ""},
 		{"more absent", `{"method":"org.frostyard.SystemImage.Upgrade"}`, "org.varlink.service.ExpectedMore", ""},
 		{"more false", `{"method":"org.frostyard.SystemImage.Upgrade","more":false}`, "org.varlink.service.ExpectedMore", ""},
-		{"rollback is absent", `{"method":"org.frostyard.SystemImage.RollBack","more":true}`, "org.varlink.service.MethodNotFound", ""},
+		{"unknown system image method", `{"method":"org.frostyard.SystemImage.Unknown","more":true}`, "org.varlink.service.MethodNotFound", ""},
 		{"extension interface is separate", `{"method":"org.frostyard.Updex.UpdateFeatures","more":true}`, "org.varlink.service.InterfaceNotFound", ""},
 		{"invalid parameter", `{"method":"org.frostyard.SystemImage.Upgrade","more":true,"parameters":{"allowInteractiveAuthentication":"true"}}`, "org.varlink.service.InvalidParameter", ""},
 		{"no configured path", `{"method":"org.frostyard.SystemImage.Upgrade","more":true,"parameters":{"path":"/usr/bin/other"}}`, "org.varlink.service.InvalidParameter", ""},

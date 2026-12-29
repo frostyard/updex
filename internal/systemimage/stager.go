@@ -12,7 +12,7 @@ func stagerCommand() *exec.Cmd {
 	cmd.Dir = "/"
 	cmd.Env = []string{
 		"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/root", "LC_ALL=C.UTF-8",
-		"SNOSI_RUN_DIR=/run/snosi", "SNOSI_STAGED_PACKAGES_LIB=/usr/lib/snosi/staged-packages.sh",
+		"SNOSI_RUN_DIR=" + snosiRunDir, "SNOSI_STAGED_PACKAGES_LIB=/usr/lib/snosi/staged-packages.sh",
 	}
 	return cmd
 }
