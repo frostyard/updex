@@ -173,6 +173,46 @@ func TestDisableFeature_LeavesOtherLinks(t *testing.T) {
 	}
 }
 
+// With a relative Path=, updex writes a relative link target. It counts from the
+// link's directory, not from the directory updex runs in.
+func TestDisableFeature_RelativeTarget(t *testing.T) {
+	for name, works := range map[string]bool{"working link": true, "dangling link": false} {
+		t.Run(name, func(t *testing.T) {
+			f := newReqFixture(t)
+			imageRoot := f.linkDir
+			if !works {
+				imageRoot = t.TempDir()
+			}
+			f.targetDir = "images"
+			f.feature("a", true)
+			f.transfer("A", []string{"a"}, nil)
+			t.Chdir(imageRoot)
+			f.update(UpdateFeaturesOptions{NoRefresh: true})
+			link := filepath.Join(f.linkDir, "A.raw")
+			if target, err := os.Readlink(link); err != nil || target != "images/A_2.0.0.raw" {
+				t.Fatalf("link target = %q, %v", target, err)
+			}
+			if _, err := os.Stat(link); (err == nil) != works {
+				t.Fatalf("stat %s: %v, want a %s", link, err, name)
+			}
+			if works {
+				t.Chdir(t.TempDir())
+			}
+
+			result, err := f.client.DisableFeature(t.Context(), "a", DisableFeatureOptions{})
+			if err != nil {
+				t.Fatalf("DisableFeature: %v", err)
+			}
+			if f.linkExists("A") == works || (len(result.RemovedFiles) == 1) != works {
+				t.Errorf("link exists: %v, RemovedFiles = %v, want removed: %v", f.linkExists("A"), result.RemovedFiles, works)
+			}
+			if strings.Contains(f.out.String(), link+" stays") == works {
+				t.Errorf("wrong output about %s:\n%s", link, f.out)
+			}
+		})
+	}
+}
+
 // A transfer that another enabled feature activates, and one that only requires
 // the feature, belong to another feature: their links stay.
 func TestDisableFeature_LeavesLinksOfOtherFeatures(t *testing.T) {

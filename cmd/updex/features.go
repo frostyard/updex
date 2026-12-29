@@ -164,10 +164,10 @@ legacy default directory (or a -C/--definitions override), or
 /etc/sysupdate.<component>.d/<feature>.feature.d/00-updex.conf for a feature
 discovered under a systemd-sysupdate component.
 
-Without --now, updates stop and the feature's extension links are removed:
-what is merged stays merged until a restart or a systemd-sysext refresh, and
-the downloaded images stay. Use --now to unmerge and remove the extensions
-immediately.
+Without --now, the feature's updates stop and its own extension links are
+removed. A link that another enabled feature still uses stays. What is merged
+stays merged until a restart or a systemd-sysext refresh, and the downloaded
+images stay. Use --now to unmerge and remove the extensions immediately.
 
 OPTIONS:
   --now      Immediately unmerge AND remove extension files

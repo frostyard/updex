@@ -18,7 +18,8 @@ after it has saved the setting.
 - A link is the feature's own when the transfer has the feature in `Features=`,
   no other enabled feature activates it (ADR-0017), and the link's target is
   exactly the path that updex writes for one of the transfer's staged images.
-- Anything else stays, with a warning. updex resolves no links to decide this.
+- A relative target counts from the link's directory.
+- Anything else stays, with a warning.
 - Images stay, and nothing is unmerged or refreshed.
 - A link that cannot be checked or removed makes the disable fail.
 

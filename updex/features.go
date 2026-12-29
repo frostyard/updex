@@ -18,6 +18,7 @@ import (
 	"github.com/frostyard/updex/v2/manifest"
 	"github.com/frostyard/updex/v2/sysext"
 	"github.com/frostyard/updex/v2/version"
+	"golang.org/x/sys/unix"
 )
 
 // Features returns all configured features with their status.
@@ -870,8 +871,10 @@ func (c *Client) removeOwnLinks(name string, transfers []*config.Transfer, resul
 			c.msg("Would remove link: %s", link)
 			result.RemovedFiles = append(result.RemovedFiles, link+" (would remove)")
 		default:
-			if err := os.Remove(link); err != nil {
-				errs = append(errs, fmt.Errorf("failed to remove the sysext link of %s: %w", t.Component, err))
+			// Not os.Remove: it would also remove an empty directory that
+			// replaced the link after the check.
+			if err := unix.Unlink(link); err != nil {
+				errs = append(errs, fmt.Errorf("failed to remove the sysext link of %s: unlink %s: %w", t.Component, link, err))
 				continue
 			}
 			result.RemovedFiles = append(result.RemovedFiles, link)
@@ -883,8 +886,9 @@ func (c *Client) removeOwnLinks(name string, transfers []*config.Transfer, resul
 
 // ownLink reports whether link is a symlink with exactly the target that updex
 // writes for one of the transfer's staged images: a regular file in the target
-// directory that any target pattern matches. It resolves nothing: a link that
-// reaches an image another way is not known to be updex's.
+// directory that any target pattern matches. A relative target counts from the
+// link's directory. A link that reaches an image another way is not known to be
+// updex's.
 func ownLink(t *config.Transfer, linkDir, link string) (bool, error) {
 	info, err := os.Lstat(link)
 	if err != nil || info.Mode()&os.ModeSymlink == 0 {
@@ -905,6 +909,11 @@ func ownLink(t *config.Transfer, linkDir, link string) (bool, error) {
 	name := filepath.Base(target)
 	if _, _, ok := version.ExtractVersionParsed(name, patterns); !ok || target != filepath.Join(dir, name) {
 		return false, nil
+	}
+	if !filepath.IsAbs(target) {
+		// Not filepath.Join: it would drop a ".." before the kernel follows a
+		// link directory that is itself a symlink.
+		target = filepath.Dir(link) + "/" + target
 	}
 	image, err := os.Lstat(target)
 	if errors.Is(err, os.ErrNotExist) {
