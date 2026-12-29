@@ -120,7 +120,7 @@ method EnableFeature(
 
 # Disables a feature: saves the setting and can remove this feature's
 # extension links. With now, it can unmerge extensions, remove this
-# feature's links and images, and refresh. An extension that another enabled feature uses is not removed. The
+# feature's links and images, and refresh. The
 # rules of EnableFeature apply here too.
 method DisableFeature(
   feature: string,
