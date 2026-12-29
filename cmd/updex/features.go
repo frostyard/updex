@@ -164,8 +164,9 @@ legacy default directory (or a -C/--definitions override), or
 /etc/sysupdate.<component>.d/<feature>.feature.d/00-updex.conf for a feature
 discovered under a systemd-sysupdate component.
 
-Without --now, the feature's extensions stay installed and merged; only
-future updates stop. Use --now to unmerge and remove them.
+A whole-host disable without --now removes the feature's own extension links.
+With --component or -C/--definitions, no links are removed without --now.
+Without --now, nothing is unmerged or refreshed, and the downloaded images stay.
 
 OPTIONS:
   --now      Immediately unmerge AND remove extension files
@@ -174,7 +175,7 @@ OPTIONS:
 Use --dry-run (global flag) to preview changes without modifying filesystem.
 
 Requires root privileges.`,
-		Example: `  # Disable a feature (stops future updates; extensions stay installed and merged)
+		Example: `  # Disable a feature (stops updates)
   sudo updex features disable docker
 
   # Disable and remove files immediately

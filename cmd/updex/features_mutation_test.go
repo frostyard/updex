@@ -601,12 +601,19 @@ func TestRunFeaturesDisable(t *testing.T) {
 		// staged seeds testext_1.0.0.raw in the target dir; active also
 		// points the CurrentSymlink at it so the SDK treats it as merged.
 		staged, active bool
+		prepare        func(t *testing.T, fx *featureCLIFixture)
 		flags          featureCLIFlags
 		refreshErr     error
 		wantErr        string
 		wantOut        []string
 		wantNoOut      []string
 		check          func(t *testing.T, fx *featureCLIFixture, out string, runner *sysext.MockRunner)
+	}
+	linkImage := func(t *testing.T, fx *featureCLIFixture) {
+		t.Helper()
+		if err := os.Symlink(fx.stagedImage(), filepath.Join(fx.sysextDir, "testext.raw")); err != nil {
+			t.Fatal(err)
+		}
 	}
 	tests := []tc{
 		{
@@ -630,8 +637,9 @@ func TestRunFeaturesDisable(t *testing.T) {
 			name:      "dry run text without --now",
 			scope:     "definitions",
 			staged:    true,
+			prepare:   linkImage,
 			flags:     featureCLIFlags{dryRun: true},
-			wantOut:   []string{"[DRY RUN] Dry run complete. Would disable feature 'testfeature'\n"},
+			wantOut:   []string{"[DRY RUN] Dry run complete. Would disable feature 'testfeature'. No extension link would be removed.\n"},
 			wantNoOut: []string{"and remove extension files", "disabled.", "Warning:"},
 			check: func(t *testing.T, fx *featureCLIFixture, _ string, runner *sysext.MockRunner) {
 				assertNotExists(t, fx.dropInPath(""), "drop-in")
@@ -707,8 +715,10 @@ func TestRunFeaturesDisable(t *testing.T) {
 		{
 			name:    "dry run scoped to a named component",
 			scope:   "component",
+			staged:  true,
+			prepare: linkImage,
 			flags:   featureCLIFlags{dryRun: true, component: "demo"},
-			wantOut: []string{"[DRY RUN] Dry run complete. Would disable feature 'testfeature'\n"},
+			wantOut: []string{"[DRY RUN] Dry run complete. Would disable feature 'testfeature'. No extension link would be removed.\n"},
 			check: func(t *testing.T, fx *featureCLIFixture, _ string, _ *sysext.MockRunner) {
 				assertNotExists(t, fx.dropInPath("demo"), "component drop-in")
 				assertNotExists(t, fx.dropInPath(""), "legacy drop-in")
@@ -734,11 +744,11 @@ func TestRunFeaturesDisable(t *testing.T) {
 			},
 		},
 		{
-			name:      "writes the drop-in and keeps files when --now is absent",
+			name:      "definitions override keeps the link when --now is absent",
 			scope:     "definitions",
 			staged:    true,
-			flags:     featureCLIFlags{},
-			wantOut:   []string{"Feature 'testfeature' disabled.\n", "Its extensions stay installed and merged. Run 'updex features disable testfeature --now' to remove them.\n"},
+			prepare:   linkImage,
+			wantOut:   []string{"Feature 'testfeature' disabled. No extension link was removed.\n"},
 			wantNoOut: []string{"unmerged", "Removed", "Warning:", "features update"},
 			check: func(t *testing.T, fx *featureCLIFixture, _ string, runner *sysext.MockRunner) {
 				content, err := os.ReadFile(fx.dropInPath(""))
@@ -749,17 +759,29 @@ func TestRunFeaturesDisable(t *testing.T) {
 					t.Errorf("unexpected drop-in content %q", content)
 				}
 				assertExists(t, fx.stagedImage(), "staged image")
+				assertExists(t, filepath.Join(fx.sysextDir, "testext.raw"), "extension link")
 				if runner.UnmergeCalled || runner.RefreshCalled {
 					t.Error("disable without --now must not touch the sysext runner")
 				}
 			},
 		},
 		{
+			name:    "whole-host disable removes the extension link when --now is absent",
+			scope:   "whole host",
+			staged:  true,
+			prepare: linkImage,
+			wantOut: []string{"Feature 'testfeature' disabled.\n", "Removed 1 file(s):\n", "What is merged stays merged until a restart or a systemd-sysext refresh.\n", "Downloaded images stay on disk."},
+			check: func(t *testing.T, fx *featureCLIFixture, _ string, _ *sysext.MockRunner) {
+				assertNotExists(t, filepath.Join(fx.sysextDir, "testext.raw"), "extension link")
+				assertExists(t, fx.stagedImage(), "staged image")
+			},
+		},
+		{
 			name:      "--force without --now keeps files and prints the true hint",
-			scope:     "definitions",
+			scope:     "whole host",
 			staged:    true,
 			flags:     featureCLIFlags{force: true},
-			wantOut:   []string{"Feature 'testfeature' disabled.\n", "Its extensions stay installed and merged. Run 'updex features disable testfeature --now' to remove them.\n"},
+			wantOut:   []string{"Feature 'testfeature' disabled.\n", "Downloaded images stay on disk. Run 'updex features disable testfeature --now' to remove them.\n"},
 			wantNoOut: []string{"Reboot required", "features update"},
 			check: func(t *testing.T, fx *featureCLIFixture, _ string, _ *sysext.MockRunner) {
 				assertExists(t, fx.stagedImage(), "staged image")
@@ -856,13 +878,31 @@ func TestRunFeaturesDisable(t *testing.T) {
 			},
 		},
 		{
-			name:    "component-scoped disable writes the drop-in under the component dir",
-			scope:   "component",
-			flags:   featureCLIFlags{component: "demo"},
-			wantOut: []string{"Feature 'testfeature' disabled.\n"},
-			check: func(t *testing.T, fx *featureCLIFixture, _ string, _ *sysext.MockRunner) {
+			name:   "component-scoped disable leaves a link shared with another component",
+			scope:  "component",
+			staged: true,
+			prepare: func(t *testing.T, fx *featureCLIFixture) {
+				otherDir := filepath.Join(fx.roots[0], "sysupdate.other.d")
+				if err := os.Mkdir(otherDir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				writeFeatureFile(t, otherDir, "otherfeature", true)
+				writeFeatureTransferFile(t, otherDir, fx.targetDir, "testext", "otherfeature", fx.serverURL)
+				linkImage(t, fx)
+			},
+			flags:     featureCLIFlags{component: "demo"},
+			wantOut:   []string{"Feature 'testfeature' disabled. No extension link was removed.\n"},
+			wantNoOut: []string{"Removed", "unmerged"},
+			check: func(t *testing.T, fx *featureCLIFixture, _ string, runner *sysext.MockRunner) {
 				assertExists(t, fx.dropInPath("demo"), "component drop-in")
 				assertNotExists(t, fx.dropInPath(""), "legacy drop-in")
+				link := filepath.Join(fx.sysextDir, "testext.raw")
+				if target, err := os.Readlink(link); err != nil || target != fx.stagedImage() {
+					t.Errorf("shared link = %q, %v; want %q", target, err, fx.stagedImage())
+				}
+				if runner.UnmergeCalled || runner.RefreshCalled {
+					t.Error("disable without --now must not touch the sysext runner")
+				}
 			},
 		},
 		{
@@ -917,11 +957,16 @@ func TestRunFeaturesDisable(t *testing.T) {
 				flags.definitions = dir
 			case "component":
 				fx.writeDefinitions(t, filepath.Join(fx.roots[0], "sysupdate.demo.d"), true)
+			case "whole host":
+				fx.writeDefinitions(t, filepath.Join(fx.roots[0], "sysupdate.d"), true)
 			default:
 				t.Fatalf("unknown scope %q", tt.scope)
 			}
 			if tt.staged {
 				fx.stageInstalled(t, tt.active)
+			}
+			if tt.prepare != nil {
+				tt.prepare(t, fx)
 			}
 			runner := &sysext.MockRunner{RefreshErr: tt.refreshErr}
 			flags.runner = runner

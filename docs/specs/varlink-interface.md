@@ -73,7 +73,8 @@ A reply without an error does not always mean that the new versions run now:
 
 The methods run the same code as `updex features enable` and `updex features
 disable`, under the same lock. A call is one operation with one polkit question,
-also with `now`.
+also with `now`. The service uses the whole-host domain; there is no
+`component` parameter.
 
 The reply is `steps`: what the call did and what failed, and nothing else. A
 field that is absent means that the step was not done, or that it failed.
@@ -99,8 +100,6 @@ The reply does not say:
   needs a newer base image, waits for another feature or is held by a rollback,
   or when another enabled feature still uses it. The journal has the reason;
 - which old images the cleanup after an installation removed.
-
-Without `now`, both methods only save the setting.
 
 ### Errors
 

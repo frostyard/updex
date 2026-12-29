@@ -135,6 +135,8 @@ frostyard/core, see [org-adrs.md](org-adrs.md).
   ADR-0025
 - [ADR-0027](adr/0027-run-the-system-image-stager-over-varlink.md) — wrap the
   snosi stager in a separate socket-activated command
+- [ADR-0028](adr/0028-remove-a-features-own-links-on-disable.md) — whole-host
+  `features disable` removes the feature's own links; amends ADR-0017
 
 ### Design
 

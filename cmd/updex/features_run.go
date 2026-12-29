@@ -265,6 +265,8 @@ func runFeaturesDisable(cmd *cobra.Command, args []string) error {
 			if result.DryRun {
 				fmt.Printf("[DRY RUN] %s\n", result.NextActionMessage)
 				printKeptTransfers(result.Kept)
+			} else if !opts.Now && (opts.Component != "" || definitions != "") {
+				fmt.Println(result.NextActionMessage)
 			} else {
 				fmt.Printf("Feature '%s' disabled.\n", result.Feature)
 				if result.Unmerged {
@@ -273,7 +275,10 @@ func runFeaturesDisable(cmd *cobra.Command, args []string) error {
 				printFileList("Removed %d file(s):", result.RemovedFiles)
 				printKeptTransfers(result.Kept)
 				if !featureDisableNow {
-					fmt.Printf("Its extensions stay installed and merged. Run 'updex features disable %s --now' to remove them.\n", result.Feature)
+					if len(result.RemovedFiles) > 0 {
+						fmt.Printf("What is merged stays merged until a restart or a systemd-sysext refresh.\n")
+					}
+					fmt.Printf("Downloaded images stay on disk. Run 'updex features disable %s --now' to remove them.\n", result.Feature)
 				} else if featureDisableForce {
 					fmt.Printf("Warning: Reboot required for changes to take effect.\n")
 				}

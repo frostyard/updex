@@ -324,7 +324,7 @@ func TestDisableFeature_DryRun_NoNow_ShowsConfig(t *testing.T) {
 	}
 
 	// Act without --now
-	client := NewClient(ClientConfig{Definitions: configDir, SysextRunner: mockRunner})
+	client := NewClient(ClientConfig{Definitions: configDir, SysextRunner: mockRunner, Paths: RuntimePaths{SysextLinkDir: t.TempDir()}})
 	result, err := client.DisableFeature(t.Context(), "testfeature", DisableFeatureOptions{
 		Now:    false, // without --now
 		DryRun: true,
@@ -359,16 +359,20 @@ func TestDisableFeature_DryRun_NoNow_ShowsConfig(t *testing.T) {
 
 // TestDisableFeature_NoNow_NextActionMessage verifies plain disable points at --now, not update
 func TestDisableFeature_NoNow_NextActionMessage(t *testing.T) {
-	configDir := t.TempDir()
+	root := t.TempDir()
+	configDir := filepath.Join(root, "sysupdate.d")
+	if err := os.Mkdir(configDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	createFeatureFile(t, configDir, "testfeature", true)
 	createFeatureTransferFile(t, configDir, "testext", "testfeature", "http://localhost")
 
-	client := NewClient(ClientConfig{Definitions: configDir, SysextRunner: &sysext.MockRunner{}, Paths: RuntimePaths{DefinitionRoots: []string{t.TempDir()}}})
+	client := NewClient(ClientConfig{SysextRunner: &sysext.MockRunner{}, Paths: RuntimePaths{DefinitionRoots: []string{root}, SysextLinkDir: t.TempDir()}})
 	result, err := client.DisableFeature(t.Context(), "testfeature", DisableFeatureOptions{Now: false})
 	if err != nil {
 		t.Fatalf("DisableFeature failed: %v", err)
 	}
-	want := "Feature 'testfeature' disabled. Its extensions stay installed and merged; run 'updex features disable testfeature --now' to remove them."
+	want := "Feature 'testfeature' disabled. No extension link was removed. Downloaded images stay on disk; run 'updex features disable testfeature --now' to remove them."
 	if result.NextActionMessage != want {
 		t.Errorf("NextActionMessage = %q, want %q", result.NextActionMessage, want)
 	}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/frostyard/updex/v2/manifest"
 	"github.com/frostyard/updex/v2/sysext"
 	"github.com/frostyard/updex/v2/version"
+	"golang.org/x/sys/unix"
 )
 
 // Features returns all configured features with their status.
@@ -553,6 +555,10 @@ func (c *Client) enableFeature(ctx context.Context, name string, opts EnableFeat
 }
 
 // DisableFeature disables a feature by creating a drop-in configuration file.
+// In the default domain, without opts.Now it also removes the feature's own
+// sysext links (ADR-0028). A component or definitions override leaves every
+// link in place without opts.Now.
+//
 // Except in a dry run it holds the operation lock; when another updex
 // operation holds it, DisableFeature changes nothing and returns an error that
 // wraps ErrBusy.
@@ -600,14 +606,15 @@ func (c *Client) disableFeature(ctx context.Context, name string, opts DisableFe
 	// (ADR-0017): the disable removes only what it makes inactive.
 	split := splitFeatureTransfers(features, transfers, name, false)
 	featureTransfers := split.inactiveTransfers()
-	if opts.Now {
+	willRemoveFiles := opts.Now
+	// A scoped domain cannot see every transfer that may use a link.
+	willRemoveLinks := !opts.Now && opts.Component == "" && c.config.Definitions == ""
+	if willRemoveFiles || willRemoveLinks {
 		result.Kept = split.keptTransfers(features, name)
 		for _, k := range result.Kept {
 			c.msg("%s/%s: kept: still active through feature(s) %s", name, k.Component, strings.Join(k.ActiveThrough, ", "))
 		}
 	}
-
-	willRemoveFiles := opts.Now
 
 	// Check merge state BEFORE any destructive operations
 	if willRemoveFiles && len(featureTransfers) > 0 {
@@ -665,8 +672,7 @@ func (c *Client) disableFeature(ctx context.Context, name string, opts DisableFe
 	// on the host needs a newer image than the running one, the refresh cannot
 	// run safely, and this refusal comes before anything changes: no
 	// drop-in, no unmerge, no file removal, no refresh. The operator runs the
-	// command without --now instead, which leaves every link for the next
-	// boot.
+	// command without --now instead.
 	//
 	// A feature with no transfers has nothing to unmerge and nothing to
 	// refresh, so the preflight does not run for it: there is no reason to
@@ -694,6 +700,17 @@ func (c *Client) disableFeature(ctx context.Context, name string, opts DisableFe
 	if !opts.DryRun {
 		result.DropIn = dropInFile
 		result.Steps.DropIn = dropInFile
+	}
+
+	// The setting is saved first, so a repeated disable can finish what fails
+	// here.
+	if willRemoveLinks {
+		if err := c.removeOwnLinks(name, featureTransfers, result); err != nil {
+			result.Steps.fail(StepUnlink)
+			result.Error = err.Error()
+			c.warn("%s", result.Error)
+			return result, err
+		}
 	}
 
 	// Handle --now (or --remove for backward compat): remove files and unmerge
@@ -798,6 +815,10 @@ func (c *Client) disableFeature(ctx context.Context, name string, opts DisableFe
 		result.NextActionMessage = fmt.Sprintf("Dry run complete. Would disable feature '%s'", name)
 		if willRemoveFiles && !nothingToRemove {
 			result.NextActionMessage += " and remove extension files"
+		} else if !willRemoveFiles && !willRemoveLinks {
+			result.NextActionMessage += ". No extension link would be removed."
+		} else if willRemoveLinks && len(result.RemovedFiles) > 0 {
+			result.NextActionMessage += fmt.Sprintf(" and remove %d extension link(s)", len(result.RemovedFiles))
 		}
 	} else if nothingToRemove {
 		result.NextActionMessage = fmt.Sprintf("Feature '%s' disabled. No extension files were removed.", name)
@@ -805,8 +826,14 @@ func (c *Client) disableFeature(ctx context.Context, name string, opts DisableFe
 		result.NextActionMessage = fmt.Sprintf("Feature '%s' disabled and files removed. Reboot required for changes to take effect.", name)
 	} else if willRemoveFiles {
 		result.NextActionMessage = fmt.Sprintf("Feature '%s' disabled and %d extension file(s) removed.", name, len(result.RemovedFiles))
+	} else if !willRemoveLinks {
+		result.NextActionMessage = fmt.Sprintf("Feature '%s' disabled. No extension link was removed.", name)
 	} else {
-		result.NextActionMessage = fmt.Sprintf("Feature '%[1]s' disabled. Its extensions stay installed and merged; run 'updex features disable %[1]s --now' to remove them.", name)
+		links := "No extension link was removed."
+		if len(result.RemovedFiles) > 0 {
+			links = fmt.Sprintf("Removed %d extension link(s); what is merged stays merged until a restart or a systemd-sysext refresh.", len(result.RemovedFiles))
+		}
+		result.NextActionMessage = fmt.Sprintf("Feature '%[1]s' disabled. %[2]s Downloaded images stay on disk; run 'updex features disable %[1]s --now' to remove them.", name, links)
 	}
 	if len(result.Kept) > 0 {
 		parts := make([]string, len(result.Kept))
@@ -817,6 +844,87 @@ func (c *Client) disableFeature(ctx context.Context, name string, opts DisableFe
 	}
 
 	return result, nil
+}
+
+// removeOwnLinks removes the sysext link of each transfer that has feature name
+// in its Features= when the link is updex's own (ownLink), and records it in
+// result. A dry run only records what it would remove. Anything else at a
+// link's path stays, with a warning; so does the link of a transfer that names
+// the feature only in RequisiteFeatures=, because it belongs to another one.
+func (c *Client) removeOwnLinks(name string, transfers []*config.Transfer, result *FeatureActionResult) error {
+	var errs []error
+	for _, t := range transfers {
+		linkName := sysext.SysextLinkName(t)
+		if linkName == "" {
+			continue
+		}
+		link := filepath.Join(c.paths.sysextLinkDir, linkName)
+		if _, err := os.Lstat(link); errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if !slices.Contains(t.Transfer.Features, name) {
+			c.warn("%s stays: %s only requires feature %s, and systemd-sysext may still merge it", link, t.Component, name)
+			continue
+		}
+		own, err := ownLink(t, c.paths.sysextLinkDir, link)
+		switch {
+		case err != nil:
+			errs = append(errs, fmt.Errorf("could not check the sysext link of %s: %w", t.Component, err))
+		case !own:
+			c.warn("%s stays: it is not a link to a staged image of %s, and systemd-sysext may still merge it", link, t.Component)
+		case result.DryRun:
+			c.msg("Would remove link: %s", link)
+			result.RemovedFiles = append(result.RemovedFiles, link+" (would remove)")
+		default:
+			// Not os.Remove: it would also remove an empty directory that
+			// replaced the link after the check.
+			if err := unix.Unlink(link); err != nil {
+				errs = append(errs, fmt.Errorf("failed to remove the sysext link of %s: unlink %s: %w", t.Component, link, err))
+				continue
+			}
+			result.RemovedFiles = append(result.RemovedFiles, link)
+			result.Steps.RemovedFiles = append(result.Steps.RemovedFiles, link)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// ownLink reports whether link is a symlink with exactly the target that updex
+// writes for one of the transfer's staged images: a regular file in the target
+// directory that any target pattern matches. A relative target counts from the
+// link's directory. A link that reaches an image another way is not known to be
+// updex's.
+func ownLink(t *config.Transfer, linkDir, link string) (bool, error) {
+	info, err := os.Lstat(link)
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		return false, err
+	}
+	target, err := os.Readlink(link)
+	if err != nil {
+		return false, err
+	}
+	patterns, err := version.ParsePatterns(t.Target.Patterns())
+	if len(patterns) == 0 {
+		return false, err
+	}
+	dir := t.Target.Path
+	if dir == "" {
+		dir = linkDir
+	}
+	name := filepath.Base(target)
+	if _, _, ok := version.ExtractVersionParsed(name, patterns); !ok || target != filepath.Join(dir, name) {
+		return false, nil
+	}
+	if !filepath.IsAbs(target) {
+		// Not filepath.Join: it would drop a ".." before the kernel follows a
+		// link directory that is itself a symlink.
+		target = filepath.Dir(link) + "/" + target
+	}
+	image, err := os.Lstat(target)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil && image.Mode().IsRegular(), err
 }
 
 // ErrRefreshFailed reports that the systemd-sysext refresh at the end of

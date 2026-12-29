@@ -234,7 +234,7 @@ func (i InactiveTransfer) Reason() string {
 	return strings.Join(parts, " and ")
 }
 
-// KeptTransfer reports a transfer that a disable with Now did not remove
+// KeptTransfer reports a transfer that a disable did not remove or unlink
 // because another enabled feature still activates it: it is associated with
 // the disabled feature through Features=, and stays active without it (ADR-0017).
 type KeptTransfer struct {
@@ -365,10 +365,8 @@ type FeatureActionResult struct {
 	// feature is disabled, or none of their Features= is enabled. They are
 	// downloaded when the missing feature is enabled. See InactiveTransfer.
 	Inactive []InactiveTransfer `json:"inactive,omitzero"`
-	// Kept lists, for a disable with Now, the transfers that were not removed
-	// (in a dry run: would not be) because another enabled feature still
-	// activates them. Their links, images and merged state are untouched. See
-	// KeptTransfer.
+	// Kept lists transfers left alone because they remain active, for a disable
+	// with Now or one in the default domain. See KeptTransfer.
 	Kept []KeptTransfer `json:"kept,omitzero"`
 	// RefreshError is set when every requested filesystem change succeeded
 	// but the final `systemd-sysext refresh` failed. Success is false and
@@ -407,8 +405,7 @@ const (
 // FeatureSteps lists the steps of an enable or a disable that ended without an
 // error, and those that failed. A field without a value means that the step was
 // not done, or that it failed. It says nothing else about the host: not which extensions are
-// merged, and not whether another drop-in overrides the saved setting. A dry
-// run does no steps.
+// merged, and not whether another drop-in overrides the saved setting.
 type FeatureSteps struct {
 	// DropIn is the file in which the setting was saved.
 	DropIn string `json:"drop_in,omitempty"`

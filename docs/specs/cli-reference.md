@@ -67,7 +67,7 @@ for file formats, search precedence, and examples.
 updex features list                       # Show features and their origins
 sudo updex features enable docker         # Enable for the next update
 sudo updex features enable docker --now   # Enable and download now
-sudo updex features disable docker        # Stop future updates; stays merged until --now
+sudo updex features disable docker        # Stop updates
 sudo updex features disable docker --now  # Unmerge and remove images now
 sudo updex features disable docker --now --force # If currently merged; reboot required
 sudo updex features update                # Install newest versions
@@ -192,6 +192,23 @@ ones they left alone:
   images, and reported as `<component>: kept: still active through feature(s) b`
   (JSON `kept`). When nothing is left to remove, there is no unmerge and no
   refresh.
+
+### Disable without `--now`
+
+`features disable <name>` saves the setting. A whole-host disable also removes
+the feature's own links from `/var/lib/extensions`
+([ADR-0028](../adr/0028-remove-a-features-own-links-on-disable.md)). With
+`--component` or `-C` (`--definitions`), it removes no links. It unmerges and
+refreshes nothing, and the images stay on disk.
+
+- Only a link that points to a staged image of the feature, exactly as updex
+  writes it, is removed. Anything else at that path stays, with a warning.
+- The link of a transfer stays when the transfer remains active, or when it
+  names the feature only in `RequisiteFeatures=`.
+- `removed_files` in JSON lists the links. If a link cannot be checked or
+  removed, the command fails; run it again.
+
+To remove links left by an older release, run the whole-host command again.
 
 ### Refresh failure
 
