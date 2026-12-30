@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -17,6 +19,10 @@ import (
 )
 
 const maxManifestSize = 4 << 20
+
+// ErrInvalidManifest is wrapped into Fetch's error when SHA256SUMS has
+// non-blank, non-comment content but no valid checksum entries.
+var ErrInvalidManifest = errors.New("no valid checksum entries")
 
 // Manifest represents a parsed SHA256SUMS manifest
 type Manifest struct {
@@ -66,7 +72,9 @@ func resolveRetry(opts ...Option) retrySettings {
 // If httpClient is nil, a default client with a 30-second timeout is used;
 // that default refuses a redirect that downgrades the request from HTTPS to
 // HTTP. A caller-supplied httpClient keeps its own redirect policy.
-// If verify is true, it will also verify the GPG signature.
+// If verify is true, it verifies the GPG signature before parsing.
+// Empty manifests and those with only blank lines or comments are valid;
+// malformed manifests with no valid entries return ErrInvalidManifest.
 func Fetch(ctx context.Context, httpClient *http.Client, baseURL string, verify bool, opts ...Option) (*Manifest, error) {
 	manifestURL := strings.TrimRight(baseURL, "/") + "/SHA256SUMS"
 
@@ -136,12 +144,15 @@ func parseManifest(content []byte) (*Manifest, error) {
 		Files: make(map[string]string),
 	}
 
+	var hasContent bool
 	scanner := bufio.NewScanner(strings.NewReader(string(content)))
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
+
+		hasContent = true
 
 		// Format: <hash>  <filename> or <hash> *<filename> (binary mode)
 		parts := strings.Fields(line)
@@ -150,14 +161,12 @@ func parseManifest(content []byte) (*Manifest, error) {
 		}
 
 		hash := parts[0]
-		filename := parts[1]
-
-		// Remove leading * or space indicator
-		filename = strings.TrimPrefix(filename, "*")
-		filename = strings.TrimPrefix(filename, " ")
-
-		// Validate hash length (SHA256 = 64 hex chars)
-		if len(hash) != 64 {
+		filename := strings.TrimPrefix(parts[1], "*")
+		if len(hash) != hex.EncodedLen(sha256.Size) || filename == "" {
+			continue
+		}
+		var decoded [sha256.Size]byte
+		if _, err := hex.Decode(decoded[:], []byte(hash)); err != nil {
 			continue
 		}
 
@@ -166,6 +175,9 @@ func parseManifest(content []byte) (*Manifest, error) {
 
 	if err := scanner.Err(); err != nil {
 		return nil, err
+	}
+	if hasContent && len(m.Files) == 0 {
+		return nil, fault.Mark(fault.Other, ErrInvalidManifest)
 	}
 
 	return m, nil

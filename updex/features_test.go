@@ -16,6 +16,7 @@ import (
 
 	"github.com/frostyard/updex/v2/config"
 	"github.com/frostyard/updex/v2/internal/testutil"
+	"github.com/frostyard/updex/v2/manifest"
 	"github.com/frostyard/updex/v2/sysext"
 )
 
@@ -1475,6 +1476,57 @@ func TestCheckFeatures_ManifestFetchFailure_ReportsError(t *testing.T) {
 	}
 	if !strings.Contains(string(data), `"error":"`) {
 		t.Errorf("expected error field in JSON, got %s", data)
+	}
+}
+
+func TestFeatureOperationsDistinguishInvalidAndEmptyManifests(t *testing.T) {
+	tests := []struct {
+		name    string
+		body    string
+		wantErr error
+	}{
+		{name: "sign-in page", body: "<html>Network sign-in</html>", wantErr: manifest.ErrInvalidManifest},
+		{name: "empty manifest"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			configDir, targetDir := t.TempDir(), t.TempDir()
+			server := testutil.NewTestServer(t, testutil.TestServerFiles{
+				Content: map[string][]byte{"updates/SHA256SUMS": []byte(tt.body)},
+			})
+			t.Cleanup(server.Close)
+			createFeatureFile(t, configDir, "testfeature", true)
+			writeCheckTransfer(t, configDir, "testext", "testfeature", server.URL+"/updates", targetDir, false)
+			client := NewClient(ClientConfig{
+				Definitions:  configDir,
+				SysextRunner: &sysext.MockRunner{},
+				BootcRunner:  bootcNotInstalled(),
+			})
+
+			checks, err := client.CheckFeatures(t.Context(), CheckFeaturesOptions{})
+			if tt.wantErr == nil {
+				if err != nil || len(checks) != 1 || len(checks[0].Results) != 0 {
+					t.Fatalf("CheckFeatures() = %+v, %v; want no component results and no error", checks, err)
+				}
+			} else {
+				if err == nil || len(checks) != 1 || len(checks[0].Results) != 1 {
+					t.Fatalf("CheckFeatures() = %+v, %v; want a component result and an aggregate error", checks, err)
+				}
+				result := checks[0].Results[0]
+				if !strings.Contains(result.Error, tt.wantErr.Error()) || result.UpdateAvailable {
+					t.Errorf("CheckFeatures() component result = %+v; want a manifest error and no update", result)
+				}
+			}
+
+			_, err = client.UpdateFeatures(t.Context(), UpdateFeaturesOptions{DryRun: true})
+			if tt.wantErr == nil {
+				if err == nil || !strings.Contains(err.Error(), "no versions available") || errors.Is(err, manifest.ErrInvalidManifest) {
+					t.Errorf("UpdateFeatures() error = %v; want no versions available", err)
+				}
+			} else if !errors.Is(err, tt.wantErr) || errors.Is(err, ErrSourcesUnreachable) {
+				t.Errorf("UpdateFeatures() error = %v; want %v, not an offline skip", err, tt.wantErr)
+			}
+		})
 	}
 }
 
