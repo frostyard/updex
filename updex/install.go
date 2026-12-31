@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,10 +21,10 @@ import (
 // installOutcome reports what installTransfers did for one transfer. It is
 // unexported: callers inside the SDK translate it into their own result types.
 type installOutcome struct {
-	// Version is the version that was selected.
+	// Version is the version selected for the sysext link.
 	Version string
 
-	// Manifest is the manifest that lists Version, when one was read.
+	// Manifest is the source manifest, when one was read. It may not list Version.
 	Manifest *manifest.Manifest
 
 	// Downloaded reports that a new image was fetched and installed, or in a
@@ -44,14 +45,9 @@ type stagedTransfer struct {
 	// until linkStaged moves the link.
 	outcome installOutcome
 
-	// link reports that the systemd-sysext link must be (re)pointed at the
-	// newest staged image: a new image was downloaded, or the image was
-	// already staged but the link was missing, dangling or elsewhere. It is
-	// always false in a dry run.
-	link bool
-
-	// relink reports that link is needed although nothing was downloaded.
-	relink bool
+	// linkTarget is the exact staged path to check and link, or empty when
+	// the link is already current or a dry run would download the image.
+	linkTarget string
 
 	// attempted is the version the stage step selected, also when a later
 	// step of the stage failed; empty when the stage failed before it
@@ -60,10 +56,9 @@ type stagedTransfer struct {
 	attempted string
 }
 
-// stageTransfer is the stage step of an install: it selects the newest
-// available version of a single transfer, downloads and verifies it into the
-// staging directory, and changes no systemd-sysext link. A failure leaves the
-// current link and every image already on disk untouched.
+// stageTransfer selects the image for one transfer, preferring a staged
+// version newer than the source offers. If needed, it downloads and verifies
+// the published image. It changes no systemd-sysext link.
 // If opts.CachedManifest is non-nil, it is used instead of fetching the
 // manifest over HTTP.
 func (c *Client) stageTransfer(ctx context.Context, transfer *config.Transfer, opts installTransferOptions) (stagedTransfer, error) {
@@ -80,11 +75,8 @@ func (c *Client) stageTransfer(ctx context.Context, transfer *config.Transfer, o
 		return fail(fmt.Errorf("no versions available"))
 	}
 
-	// Sort and get newest
-	version.Sort(available)
-	versionToInstall := available[0]
+	versionToInstall := slices.MaxFunc(available, version.Compare)
 	attempted = versionToInstall
-	c.debug("selected version %s (from %d available)", versionToInstall, len(available))
 
 	// Check if already installed and current
 	installed, current, err := sysext.GetInstalledVersionsAt(transfer, c.paths.sysextLinkDir)
@@ -96,26 +88,18 @@ func (c *Client) stageTransfer(ctx context.Context, transfer *config.Transfer, o
 			c.warn("failed to remove legacy symlink for %s: %v", transfer.Component, err)
 		}
 	}
-	for _, v := range installed {
-		if v == versionToInstall && v == current {
-			// The image is staged and current, but the systemd-sysext link
-			// may be missing, dangling, or pointing at another image (a
-			// crashed earlier run, a failed run that downloaded this image
-			// but linked nothing, a hand-edited link dir). The link step
-			// restores it without re-downloading; a correct link is left
-			// untouched.
-			staged := stagedTransfer{outcome: installOutcome{Version: versionToInstall, Manifest: m}, attempted: versionToInstall}
-			if !opts.DryRun {
-				linked, err := sysext.LinkIsCurrentAt(transfer, c.paths.sysextLinkDir)
-				if err != nil {
-					return fail(fmt.Errorf("failed to inspect sysext link: %w", err))
-				}
-				staged.link = !linked
-				staged.relink = !linked
-			}
-			return staged, nil
+	// Do not download an older published image in place of a newer staged
+	// one. Rollback holds have already been applied by installTransfers.
+	if len(installed) > 0 {
+		newestStaged := slices.MaxFunc(installed, version.Compare)
+		if version.Compare(newestStaged, versionToInstall) > 0 {
+			return c.stagedLink(transfer, newestStaged, m, false)
 		}
 	}
+	if current == versionToInstall && slices.Contains(installed, versionToInstall) {
+		return c.stagedLink(transfer, versionToInstall, m, false)
+	}
+	c.debug("selected published version %s (from %d available)", versionToInstall, len(available))
 
 	// Find the file for this version using patterns already parsed by getAvailableVersions
 	var sourceFile string
@@ -151,11 +135,27 @@ func (c *Client) stageTransfer(ctx context.Context, transfer *config.Transfer, o
 		return fail(fmt.Errorf("download failed: %w", err))
 	}
 
-	return stagedTransfer{
-		outcome:   installOutcome{Version: versionToInstall, Manifest: m, Downloaded: true},
-		link:      true,
-		attempted: versionToInstall,
-	}, nil
+	return c.stagedLink(transfer, versionToInstall, m, true)
+}
+
+// stagedLink fixes the exact image path for both the gate and the transaction.
+// A new download is checked even if the symlink already names that path.
+func (c *Client) stagedLink(t *config.Transfer, ver string, m *manifest.Manifest, downloaded bool) (stagedTransfer, error) {
+	st := stagedTransfer{
+		outcome:   installOutcome{Version: ver, Manifest: m, Downloaded: downloaded},
+		attempted: ver,
+	}
+	path, err := sysext.StagedImageAt(t, c.paths.sysextLinkDir, ver)
+	if err != nil {
+		return st, fmt.Errorf("failed to inspect staged image for %s: %w", t.Component, err)
+	}
+	if path == "" {
+		return st, fmt.Errorf("cannot check the minimum image version of %s: no staged image for version %s", t.Component, ver)
+	}
+	if downloaded || !sysext.LinkPointsToAt(t, c.paths.sysextLinkDir, path) {
+		st.linkTarget = path
+	}
+	return st, nil
 }
 
 // transferInstall is the result of installing one transfer of a feature with
@@ -407,16 +407,7 @@ func (c *Client) installTransfers(ctx context.Context, feature string, transfers
 	if nextBoot == nil {
 		nextBoot = &nextBootImage{}
 	}
-	var move []bool
-	if opts.DryRun {
-		move = c.dryRunMoves(transfers, results)
-	} else {
-		move = make([]bool, len(staged))
-		for i := range staged {
-			move[i] = staged[i].link
-		}
-	}
-	if c.gateMinImage(ctx, feature, transfers, move, results, nextBoot) {
+	if c.gateMinImage(ctx, feature, transfers, staged, results, nextBoot) {
 		return results
 	}
 	if opts.DryRun {
@@ -436,7 +427,7 @@ func (c *Client) installTransfers(ctx context.Context, feature string, transfers
 		return results
 	}
 	for i := range results {
-		results[i].outcome.Relinked = staged[i].relink
+		results[i].outcome.Relinked = staged[i].linkTarget != "" && !staged[i].outcome.Downloaded
 	}
 
 	// Vacuum only after the feature's links succeeded. While the record
@@ -683,27 +674,26 @@ func (c *Client) linkAllOrNone(transfers []*config.Transfer, link func(i int, t 
 }
 
 // linkStaged is the link step: it points the systemd-sysext link of every
-// staged transfer that needs one at its newest image. When a link fails, it
+// staged transfer that needs one at its checked image. When a link fails, it
 // restores the links this call already moved, records the failure on the
 // failing transfer and errNotLinked on the others, and returns the error
 // joined with every restore failure.
 //
-// Everything that could refuse a link is checked in the snapshot pass, before
-// any link moves: a regular file at a link path is backed up as a hard link
-// and any other entry is refused. So a refused feature keeps every link (and
-// every regular file) exactly as it was.
+// Every old link is inspected in the snapshot pass, before any link moves:
+// a regular file at a link path is backed up as a hard link and any entry
+// that is neither a symlink nor a regular file is refused.
 func (c *Client) linkStaged(feature string, transfers []*config.Transfer, staged []stagedTransfer, results []transferInstall) error {
 	var idx []int
 	var todo []*config.Transfer
 	for i, transfer := range transfers {
-		if staged[i].link {
+		if staged[i].linkTarget != "" {
 			idx = append(idx, i)
 			todo = append(todo, transfer)
 		}
 	}
 
-	failed, restoreFailed, err := c.linkAllOrNone(todo, func(_ int, transfer *config.Transfer) error {
-		return c.linkToSysext(transfer)
+	failed, restoreFailed, err := c.linkAllOrNone(todo, func(i int, transfer *config.Transfer) error {
+		return c.linkToSysext(transfer, staged[idx[i]].linkTarget)
 	})
 	if err != nil {
 		results[idx[failed]].err = err
@@ -741,22 +731,16 @@ func (c *Client) removeLinkBackups(snapshots []linkSnapshot) {
 	}
 }
 
-// ErrLegacySysextRunner reports a ClientConfig.SysextRunner that implements
-// only the original [sysext.SysextRunner] interface and not
-// [sysext.PathSysextRunner]. Such a runner cannot be told which directory to
-// link into, so it can only link into the mutable package-global
-// sysext.SysextDir — which would silently ignore
-// RuntimePaths.SysextLinkDir and break the ADR-0011 capture-at-construction
-// invariant. Operations that may link refuse with this error before touching
-// the filesystem instead. Callers can test for it with errors.Is.
-var ErrLegacySysextRunner = errors.New("sysext runner does not implement sysext.PathSysextRunner, so it cannot honor the client's SysextLinkDir")
+// ErrLegacySysextRunner reports that a ClientConfig.SysextRunner cannot link
+// the chosen image in RuntimePaths.SysextLinkDir. Operations that may link
+// refuse with this error before mutating files. Callers can test for it with
+// errors.Is.
+var ErrLegacySysextRunner = errors.New("sysext runner cannot link the selected image in the client's SysextLinkDir")
 
-// pathRunner returns the client's runner as a sysext.PathSysextRunner, or
-// ErrLegacySysextRunner when the injected runner predates that interface.
-func (c *Client) pathRunner() (sysext.PathSysextRunner, error) {
-	runner, ok := c.runner.(sysext.PathSysextRunner)
+func (c *Client) imageRunner() (sysext.ImageSysextRunner, error) {
+	runner, ok := c.runner.(sysext.ImageSysextRunner)
 	if !ok {
-		return nil, fmt.Errorf("%w: %T must add LinkToSysextAt(*config.Transfer, string) error", ErrLegacySysextRunner, c.runner)
+		return nil, fmt.Errorf("%w: %T does not implement sysext.ImageSysextRunner", ErrLegacySysextRunner, c.runner)
 	}
 	return runner, nil
 }
@@ -765,19 +749,17 @@ func (c *Client) pathRunner() (sysext.PathSysextRunner, error) {
 // may end up linking checks before it mutates anything, so a legacy runner
 // fails cleanly rather than part-way through an install.
 func (c *Client) requireLinkableRunner() error {
-	_, err := c.pathRunner()
+	_, err := c.imageRunner()
 	return err
 }
 
-// linkToSysext points the systemd-sysext link for transfer at its newest
-// staged image through the client's runner, in the directory the client
-// captured at construction.
-func (c *Client) linkToSysext(transfer *config.Transfer) error {
-	runner, err := c.pathRunner()
+// linkToSysext points the link at the image that passed the gate.
+func (c *Client) linkToSysext(transfer *config.Transfer, path string) error {
+	runner, err := c.imageRunner()
 	if err != nil {
 		return fmt.Errorf("failed to link to sysext: %w", err)
 	}
-	if err := runner.LinkToSysextAt(transfer, c.paths.sysextLinkDir); err != nil {
+	if err := runner.LinkImageAt(transfer, c.paths.sysextLinkDir, path); err != nil {
 		return fmt.Errorf("failed to link to sysext: %w", err)
 	}
 	return nil

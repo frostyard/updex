@@ -1197,6 +1197,25 @@ func StagedImageAt(t *config.Transfer, defaultDir, ver string) (string, error) {
 	return "", nil
 }
 
+// LinkImageAt atomically links the selected staged path without reselecting
+// a version. The path must name a regular file in the staging directory.
+func LinkImageAt(t *config.Transfer, sysextDir, path string) error {
+	if SysextLinkName(t) == "" {
+		return fmt.Errorf("cannot determine sysext link name")
+	}
+	if filepath.Dir(path) != filepath.Clean(targetDirAt(t, sysextDir)) {
+		return fmt.Errorf("selected image is outside the staging directory")
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return fmt.Errorf("failed to inspect selected image: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("selected image is not a regular file")
+	}
+	return linkImageAt(t, sysextDir, filepath.Base(path))
+}
+
 // linkImageAt points <sysextDir>/<SysextLinkName(t)> at the staged file
 // filename (a base name in the transfer's target directory).
 func linkImageAt(t *config.Transfer, sysextDir, filename string) error {
@@ -1266,25 +1285,31 @@ func LinkIsCurrentAt(t *config.Transfer, sysextDir string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	return LinkPointsToAt(t, sysextDir, want), nil
+}
+
+// LinkPointsToAt reports whether the sysext link already names the selected
+// path. An absent, dangling or non-symlink entry does not count.
+func LinkPointsToAt(t *config.Transfer, sysextDir, path string) bool {
 	linkPath := filepath.Join(sysextDir, SysextLinkName(t))
 	info, err := os.Lstat(linkPath)
 	if err != nil || info.Mode()&os.ModeSymlink == 0 {
-		return false, nil
+		return false
 	}
 	target, err := os.Readlink(linkPath)
 	if err != nil {
-		return false, nil
+		return false
 	}
 	if !filepath.IsAbs(target) {
 		target = filepath.Join(filepath.Dir(linkPath), target)
 	}
-	if filepath.Clean(target) != filepath.Clean(want) {
-		return false, nil
+	if filepath.Clean(target) != filepath.Clean(path) {
+		return false
 	}
 	if _, err := os.Stat(linkPath); err != nil {
-		return false, nil // dangling
+		return false // dangling
 	}
-	return true, nil
+	return true
 }
 
 // LinkedVersionAt reports the version of the image that the transfer's

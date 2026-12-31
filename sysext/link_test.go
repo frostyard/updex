@@ -1,6 +1,7 @@
 package sysext
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -666,5 +667,30 @@ func TestLinkToSysextAtCreatesSysextDirectoryWithDocumentedMode(t *testing.T) {
 				t.Errorf("link target = %q, want myext_1.0.0.raw", got)
 			}
 		})
+	}
+}
+
+func TestLinkImageAtDoesNotSubstituteAnotherImage(t *testing.T) {
+	staging, linkDir := t.TempDir(), t.TempDir()
+	stageImages(t, staging, "myext_1.0.0.raw", "myext_3.0.0.raw")
+	transfer := linkTransfer(staging)
+	link := filepath.Join(linkDir, "myext.raw")
+	current := filepath.Join(staging, "myext_1.0.0.raw")
+	if err := LinkImageAt(transfer, linkDir, current); err != nil {
+		t.Fatal(err)
+	}
+
+	missing := filepath.Join(staging, "myext_2.0.0.raw")
+	if err := LinkImageAt(transfer, linkDir, missing); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("missing selected image: got %v, want not-exist error", err)
+	}
+	if err := os.Mkdir(missing, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := LinkImageAt(transfer, linkDir, missing); err == nil {
+		t.Error("selected path is not a regular file, want an error")
+	}
+	if got := readLink(t, link); got != current {
+		t.Errorf("link = %s, want unchanged %s", got, current)
 	}
 }

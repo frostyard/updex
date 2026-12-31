@@ -47,6 +47,14 @@ type VersionSysextRunner interface {
 	LinkVersionAt(t *config.Transfer, sysextDir, version string) error
 }
 
+// ImageSysextRunner links the exact staged image chosen by an install.
+// A runner that can only link the newest staged image cannot safely install:
+// that image may not be the one checked by the compatibility gate.
+type ImageSysextRunner interface {
+	PathSysextRunner
+	LinkImageAt(t *config.Transfer, sysextDir, path string) error
+}
+
 // DefaultRunner executes real systemd-sysext commands.
 //
 // Its Refresh activates a merged set the way a boot does, in the order
@@ -170,6 +178,11 @@ func (r *DefaultRunner) LinkToSysextAt(t *config.Transfer, sysextDir string) err
 
 func (r *DefaultRunner) LinkVersionAt(t *config.Transfer, sysextDir, version string) error {
 	return LinkVersionAt(t, sysextDir, version)
+}
+
+// LinkImageAt links the staged image specified by path.
+func (r *DefaultRunner) LinkImageAt(t *config.Transfer, sysextDir, path string) error {
+	return LinkImageAt(t, sysextDir, path)
 }
 
 // systemdVersion reports the major systemd version, from the first line of

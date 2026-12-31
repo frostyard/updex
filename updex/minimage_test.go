@@ -1317,3 +1317,54 @@ func TestUpdateFeatures_RefreshGate_MergedVersionEqualsLink(t *testing.T) {
 		t.Errorf("bootc ran %d times: the merged version equals the link, so nothing is checked", h.bootc.calls)
 	}
 }
+
+func TestUpdateFeatures_UnpublishedStagedImageBlocksWholeFeature(t *testing.T) {
+	h := newMinImageHost(t, bootcNotInstalled(), osRelease20261001,
+		minComp{name: "first", feature: "pair", versions: map[string][]byte{newVersion: sysextImage(t, "first", "")}},
+		minComp{name: "second", feature: "pair", versions: map[string][]byte{oldVersion: sysextImage(t, "second", "")}},
+	)
+	h.preinstall("first", oldVersion, true)
+	h.preinstall("second", oldVersion, true)
+	h.preinstallImage("second", newVersion, sysextImage(t, "second", "20261101000000"), false)
+
+	for _, dryRun := range []bool{true, false} {
+		results, err := h.update(UpdateFeaturesOptions{DryRun: dryRun})
+		if err != nil {
+			t.Fatal(err)
+		}
+		first, second := results["first"], results["second"]
+		if second.Version != newVersion || second.Downloaded || second.Linked || second.Installed ||
+			second.NeedsImage != "needs image >= 20261101000000" {
+			t.Errorf("dry run=%v: second = %+v, want the unpublished staged version blocked", dryRun, second)
+		}
+		if !first.NotLinked || first.Linked || first.Installed {
+			t.Errorf("dry run=%v: first = %+v, want no partial install", dryRun, first)
+		}
+		if h.linked("first") != oldVersion || h.linked("second") != oldVersion {
+			t.Fatal("a link moved despite the staged image's minimum version")
+		}
+	}
+}
+
+type bootcStatusFunc func(context.Context) ([]byte, error)
+
+func (f bootcStatusFunc) Status(ctx context.Context) ([]byte, error) { return f(ctx) }
+
+func TestUpdateFeatures_LinksCheckedImageWhenAnotherIsStaged(t *testing.T) {
+	h := newMinImageHost(t, bootcNotInstalled(), osRelease20261001,
+		minComp{name: "tool", feature: "toolfeature", versions: map[string][]byte{oldVersion: sysextImage(t, "tool", "")}},
+	)
+	h.preinstall("tool", oldVersion, true)
+	h.preinstallImage("tool", newVersion, sysextImage(t, "tool", "20261001000000"), false)
+	// Another producer stages a version while the compatibility check is
+	// resolving the next boot. It is not the image selected for this run.
+	h.client.config.BootcRunner = bootcStatusFunc(func(ctx context.Context) ([]byte, error) {
+		h.preinstall("tool", "3.0.0", false)
+		return h.bootc.Status(ctx)
+	})
+
+	result := mustUpdate(t, h)["tool"]
+	if result.Version != newVersion || !result.Linked || result.Downloaded || h.linked("tool") != newVersion {
+		t.Errorf("update = %+v, link = %q; want only the checked %s", result, h.linked("tool"), newVersion)
+	}
+}

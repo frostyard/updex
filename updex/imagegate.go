@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 
 	"github.com/frostyard/updex/v2/config"
@@ -75,8 +76,7 @@ type imageGate struct {
 	nextBoot string
 }
 
-// minImageGate reads the newest staged image of the transfer (the one the
-// link step links, sysext.LinkTargetAt) and decides whether it may be linked.
+// minImageGate reads the selected staged image and decides whether it may be linked.
 //
 //   - No key in the extension-release file: it may.
 //   - imagecompat.ErrUnsupportedImage (no EROFS filesystem at all: not GPT+EROFS
@@ -90,21 +90,17 @@ type imageGate struct {
 //     compressed EROFS image whose read needs a dump.erofs that is missing or
 //     too old): an error. This fails closed, because such an image has an
 //     EROFS filesystem and may carry a key updex cannot honour.
-//   - No staged image that the link step could link (sysext.LinkTargetAt
-//     fails, for example on a target pattern with a compression suffix): an
-//     error. This fails closed too: the gate never depends on the link step
-//     failing later.
 //   - Key set: the next-boot version is resolved (once per operation), and
 //     the two are compared with imagecompat.CheckMinImageVersion. When bootc
 //     is installed but fails, that is an error (fail closed): the booted
 //     os-release could be older than the staged image.
-func (c *Client) minImageGate(ctx context.Context, feature string, t *config.Transfer, nb *nextBootImage) (imageGate, error) {
-	path, err := sysext.LinkTargetAt(t, c.paths.sysextLinkDir)
+func (c *Client) minImageGate(ctx context.Context, feature string, t *config.Transfer, path string, nb *nextBootImage) (imageGate, error) {
+	info, err := os.Lstat(path)
 	if err != nil {
-		// Fail closed: the link step asks the same question with the same
-		// function, so a link this gate cannot see is a link the run cannot
-		// check.
-		return imageGate{}, fmt.Errorf("cannot check the minimum image version of %s: no staged image: %w", t.Component, err)
+		return imageGate{}, fmt.Errorf("cannot inspect the staged image of %s: %w", t.Component, err)
+	}
+	if !info.Mode().IsRegular() {
+		return imageGate{}, fmt.Errorf("staged image of %s is not a regular file", t.Component)
 	}
 
 	// The transfer's component names the sysext in snosi's catalog; the
@@ -140,7 +136,7 @@ func (c *Client) minImageGate(ctx context.Context, feature string, t *config.Tra
 }
 
 // gateMinImage applies minImageGate to the transfers of one feature whose
-// link would move (move[i]), before the link step. It reports whether the
+// link would move, before the link step. It reports whether the
 // feature must stop here: nothing of it is linked.
 //
 //   - A read or bootc error on a transfer is an error on it and errNotLinked
@@ -150,14 +146,14 @@ func (c *Client) minImageGate(ctx context.Context, feature string, t *config.Tra
 //     the feature never ends split between a new and an old revision. The
 //     downloaded images stay staged; the next run reaches the relink path and
 //     checks again.
-func (c *Client) gateMinImage(ctx context.Context, feature string, transfers []*config.Transfer, move []bool, results []transferInstall, nb *nextBootImage) (stop bool) {
+func (c *Client) gateMinImage(ctx context.Context, feature string, transfers []*config.Transfer, staged []stagedTransfer, results []transferInstall, nb *nextBootImage) (stop bool) {
 	failed := false
 	blockedBy := ""
 	for i, transfer := range transfers {
-		if !move[i] {
+		if staged[i].linkTarget == "" {
 			continue
 		}
-		gate, err := c.minImageGate(ctx, feature, transfer, nb)
+		gate, err := c.minImageGate(ctx, feature, transfer, staged[i].linkTarget, nb)
 		results[i].nextBootImage = gate.nextBoot
 		if err != nil {
 			results[i].err = err
@@ -186,22 +182,6 @@ func (c *Client) gateMinImage(ctx context.Context, feature string, transfers []*
 	return true
 }
 
-// dryRunMoves reports, for a dry run, which transfers a real run would link
-// now: those whose newest image is already staged and current but whose link
-// is not (the relink path). A transfer that a real run would download has no
-// staged image to read, so a dry run cannot check it and says nothing.
-func (c *Client) dryRunMoves(transfers []*config.Transfer, results []transferInstall) []bool {
-	move := make([]bool, len(transfers))
-	for i, transfer := range transfers {
-		if results[i].outcome.Downloaded {
-			continue
-		}
-		linked, err := sysext.LinkIsCurrentAt(transfer, c.paths.sysextLinkDir)
-		move[i] = err == nil && !linked
-	}
-	return move
-}
-
 // stagedImageGate is the read-only form of the gate for `features check` and
 // `features list`: when the newest staged image of the transfer is not the
 // linked one, and no rollback record holds it, it reports whether the next
@@ -220,7 +200,14 @@ func (c *Client) stagedImageGate(ctx context.Context, feature string, t *config.
 	if rej := status.RollbackRejected; rej != "" && version.Compare(newest, rej) <= 0 {
 		return imageGate{}, nil // held by a rollback: update links nothing
 	}
-	return c.minImageGate(ctx, feature, t, nb)
+	path, err := sysext.StagedImageAt(t, c.paths.sysextLinkDir, newest)
+	if err != nil {
+		return imageGate{}, fmt.Errorf("cannot inspect the staged image of %s: %w", t.Component, err)
+	}
+	if path == "" {
+		return imageGate{}, fmt.Errorf("cannot check the minimum image version of %s: no staged image for version %s", t.Component, newest)
+	}
+	return c.minImageGate(ctx, feature, t, path, nb)
 }
 
 // runningImage resolves the IMAGE_VERSION of the running image once per

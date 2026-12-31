@@ -304,7 +304,7 @@ func TestUpdateFeatures_LegacyRunnerRefusedBeforeAnyMutation(t *testing.T) {
 		t.Fatalf("expected 1 feature result with 1 component, got %+v", results)
 	}
 	got := results[0].Results[0].Error
-	if !strings.Contains(got, "does not implement sysext.PathSysextRunner") {
+	if !strings.Contains(got, "does not implement sysext.ImageSysextRunner") {
 		t.Errorf("component error = %q, want it to name the unsupported runner", got)
 	}
 	if runner.linkCalled {
@@ -333,7 +333,7 @@ func TestEnableFeature_Now_LegacyRunnerRefusedBeforeDropIn(t *testing.T) {
 	if result == nil || result.Success {
 		t.Fatalf("expected an unsuccessful result, got %+v", result)
 	}
-	if !strings.Contains(result.Error, "does not implement sysext.PathSysextRunner") {
+	if !strings.Contains(result.Error, "does not implement sysext.ImageSysextRunner") {
 		t.Errorf("result.Error = %q, want it to name the unsupported runner", result.Error)
 	}
 	dropIn := filepath.Join(f.root, "sysupdate.d", "testfeature.feature.d", updexDropInName)
@@ -363,7 +363,7 @@ func TestEnableFeature_DryRunNowStillWorksWithLegacyRunner(t *testing.T) {
 	assertOnlyEntries(t, f.linkDir)
 }
 
-// A PathSysextRunner is handed exactly the directory the client captured,
+// An ImageSysextRunner is handed exactly the directory the client captured,
 // never the package global, even after the global moves.
 func TestUpdateFeatures_PathRunnerReceivesCapturedLinkDir(t *testing.T) {
 	runner := &sysext.MockRunner{}

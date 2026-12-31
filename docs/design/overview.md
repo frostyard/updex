@@ -167,7 +167,7 @@ CLI (cmd/daemon.go) ─┘                version, sysext, systemd, imagecompat
 ### Testing patterns
 
 - Mock interfaces for system commands: `sysext.SysextRunner`, `systemd.SystemctlRunner`
-- `ClientConfig.SysextRunner` field for injecting mocks into the SDK client — `NewClient` stores the runner directly on the `Client` struct (does not mutate global state). An injected runner must implement `sysext.PathSysextRunner` (`SysextRunner` plus `LinkToSysextAt`) to be usable for a real install: the client links only through that method with its captured `SysextLinkDir`, and refuses a `SysextRunner`-only runner with `updex.ErrLegacySysextRunner` before mutating anything rather than falling back to the package-global `sysext.SysextDir`. `sysext.MockRunner` implements it and records the directory it was given in `LinkToSysextAtDir`; `updex/install_link_test.go` pins the refusal.
+- `ClientConfig.SysextRunner` field for injecting mocks into the SDK client. A real install uses `sysext.ImageSysextRunner.LinkImageAt` with the captured `SysextLinkDir` and the selected image path. The client refuses older runners before mutation with `updex.ErrLegacySysextRunner` instead of letting the link step reselect an image or use the package-global `sysext.SysextDir`. `DefaultRunner` and `MockRunner` implement the exact-path operation.
 - `ClientConfig.SystemdManager` for injecting a `systemd.NewTestManager`
   rooted at `t.TempDir()` with a mock `SystemctlRunner`; daemon SDK tests use
   this instead of touching real units or invoking `systemctl`
@@ -651,15 +651,14 @@ Design decisions (verified with the user, 2026-08):
 3. For each transfer:
    - Fetch `SHA256SUMS` manifest from source URL (+ GPG verify if configured); transient network failures during request or body read and HTTP 5xx/429 are retried up to 3 attempts with exponential backoff, while TLS/cert errors, unsupported protocols, 4xx other than 429, and checksum mismatches fail immediately (retry policy recorded in [ADR-0008](../adr/0008-bounded-retry-no-resume.md)). Manifests are cached by source URL across transfers so that multiple transfers sharing the same source make only one HTTP request
    - The manifest cache key is only the source URL path, but each cached `manifest.Manifest` carries `Verified`, and a transfer that requires verification (`ClientConfig.Verify` or `Verify=true`) never consumes an unverified cached manifest: it refetches with verification and the verified manifest replaces the cache entry (a verified manifest may serve unverified transfers, never the reverse). Mixed per-transfer `Verify` settings on one shared source therefore cost at most one extra fetch and can never downgrade verification.
-   - Parse source patterns and extract available versions using pattern matching (`@v` placeholder); parsed patterns are returned to callers so `stageTransfer` reuses them without re-parsing. The candidate list is returned lexically sorted so that, with the stable `version.Sort`, selection stays deterministic even if two versions compare equal
-   - Select newest version via `version.Sort` (semver where possible, Debian/dpkg ordering for versions with `:`, `~`, or `+`, string fallback otherwise)
-   - Skip if already installed (check target directory)
+   - Parse source patterns and extract available versions using `@v`. The candidate list is returned lexically sorted, so selecting its first maximum by `version.Compare` is deterministic even for versions of equal precedence.
+   - Compare the newest published and staged versions (`version.Compare`): a strictly newer staged image takes precedence without downloading the older published one. Otherwise, use the published version, downloading it only if it is not staged and current. Read installed versions before removing the configured legacy `CurrentSymlink`, which can still identify the current staged version. The legacy cleanup precedes any no-op return.
    - Download file, retrying the same transient request/body-read failures and HTTP 5xx/429 from scratch without range/resume requests. Each attempt uses a new temp file and invokes `OnDownloadProgress` again, so progress writers must be attempt-local. The raw payload read from the server is capped at 16 GiB by default (`download.DefaultMaxDownloadSize`, twice `DefaultMaxDecompressedSize`, overridable per call with `WithMaxDownloadSize`): an over-limit `Content-Length` is rejected before any bytes are streamed, and the read itself is bounded with `io.LimitReader` in case `Content-Length` is absent or understated. Crossing the cap either way returns `download.ErrDownloadTooLarge`. SHA256 is verified against the compressed bytes before decompression.
    - Decompress if needed (xz, gz, zstd — detected from filename), with decompressed output capped at 8 GiB by default (`download.DefaultMaxDecompressedSize`, overridable per call with `WithMaxDecompressedSize`). Crossing the cap returns `download.ErrDecompressedTooLarge`, removes both compressed and decompressed temporary files, and leaves the target path untouched. The installed filename is derived from the target patterns via `buildTargetFilename`: the first pattern that produces a name without a compression suffix wins, and if every target pattern is a compressed variant the suffix is stripped, so the on-disk name always matches the decompressed content regardless of which source pattern matched
    - fsync the file before the rename on every path (the verified temp file, and the decompressed output when the download was compressed), so a crash after install cannot leave a zero-length or partial image behind the sysext link
    - Atomically rename to final path; on cross-device rename failure, copy to a temp file on the destination filesystem, sync it, chmod it, then rename
-   - Remove any legacy `CurrentSymlink` in the target directory when the transfer defines one. The ordering in `stageTransfer` is load-bearing: (1) fetch available versions and select the newest candidate, (2) call `sysext.GetInstalledVersions` while any legacy `CurrentSymlink` still exists, (3) remove the legacy staging symlink, (4) only then return early if the selected version was already both installed and current. `GetInstalledVersions` can still use a legacy `CurrentSymlink` to distinguish "newest version is staged but not current" from "already current"; deleting that symlink first makes the newest staged file look current and can skip the required `/var/lib/extensions/<component>.<ext>` relink. Because cleanup runs before any already-current return, stale staging symlinks are removed even when no download is required. The already-current return also repairs the sysext link (`sysext.LinkIsCurrentAt`): when `<SysextLinkDir>/<component>.<ext>` is missing, dangling, not a symlink, or resolves to another image, the link step (`linkStaged`) relinks through the runner and still reports no download; a correct link is left untouched, and a `GetInstalledVersions` failure on this path is returned as `failed to inspect installed versions: …` rather than falling through into a download. A relink is reported to the caller separately from the download flag (the unexported `Relinked` field on the install outcome feeds the exported `UpdateResult.Linked`): `UpdateFeatures` keeps `Downloaded=false`, sets `Installed=true` and `Linked=true`, and prints `Linked staged version <version> for <component>` instead of `Version <version> already installed and current`. This makes a relink visible — as on 2026-10-23, when `systemd-sysupdate` advanced its own staging symlink to a newer image while the updex link still pointed at the older one.
-   - Link step, after every transfer of the feature staged successfully (see "Feature transfers link together" below): create or replace `/var/lib/extensions/<component>.<ext>` pointing to the newest staged image path; the link name is derived from the transfer filename component and the target pattern extension with compression suffixes stripped. This is a hard error because `systemd-sysext refresh` cannot see the staged image without it. `LinkToSysextAt` replaces the link atomically — a temp symlink (`<link>.tmp-<pid>-<nanos>`) beside it renamed over the old one — so `systemd-sysext` never observes a moment with no link; a failed replacement removes the temp and leaves the old link as it was, and a directory at the link path is preserved (rename refuses it)
+   - Resolve the selected version to one staged image path. An already-correct sysext link is left untouched if no download occurred; otherwise the selected path goes to the compatibility gate and the link transaction. The result reports the selected version, including a newer staged version the source did not list. A relink without a download sets `Linked=true`, `Downloaded=false` and prints `Linked staged version <version> for <component>`.
+   - After every transfer staged and its pending link passed the compatibility gate, `LinkImageAt` points `/var/lib/extensions/<component>.<ext>` at the checked path without reselecting it. It atomically replaces the link by renaming a temporary symlink over it; a failure leaves the old link and removes the temporary one.
    - Vacuum old versions of each transfer, only after the feature's links succeeded (see "Retention" below). Non-dry-run `UpdateResult.RemovedVersions` is not populated because the install path calls `sysext.VacuumWithReport` and reports only the other-suite images it removed (one progress line each); dry-run uses `PlanVacuumWithReport`
 4. Call `systemd-sysext refresh` to reload all extensions (unless `--no-refresh`). The install pipeline never refreshes; a single refresh runs at the end of `UpdateFeatures` and `EnableFeature{Now}`. `sysext.DefaultRunner.Refresh` runs the sequence of [ADR-0019](../adr/0019-apply-merged-sysusers-and-tmpfiles-on-a-live-refresh.md), chosen by the version from `systemd-sysext --version`: on systemd 260 and newer (or an unreadable version) `systemd-sysext refresh --no-reload`, `systemd-sysusers`, `systemd-tmpfiles --create --graceful`, then `systemd-sysext refresh --always-refresh=yes` (the forced remount makes the reload happen when the image set did not change); on 255 to 259 the same with a plain last refresh; older than 255 one plain refresh, then sysusers and tmpfiles, so the accounts exist after the merge. `systemd-tmpfiles` gets `--graceful` from 254 and `--create` alone before that. The merged images' accounts and paths exist before the manager reload starts a unit that names them. A failed refresh is never swallowed: `UpdateFeatures` returns `sysext refresh failed: …` (joined with the per-component aggregate error if any) while keeping the results populated, `EnableFeature{Now}` returns the same error with `FeatureActionResult.RefreshError`/`Error` set and `Success=false`, and its next action advises a reboot (when the error does not wrap `sysext.ErrActivationIncomplete` it says the merge state is not known; when it does, it says the images are merged but activation did not finish): a plain `systemd-sysext refresh` runs no `systemd-sysusers` ([ADR-0019](../adr/0019-apply-merged-sysusers-and-tmpfiles-on-a-live-refresh.md), #479), so it could merge the new sysext without its accounts. `DisableFeature` keeps the `systemd-sysext refresh` (or reboot) advice, because the remaining extensions were active before and their accounts exist. With `--dry-run`, the same manifest/version resolution runs, but `stageTransfer` returns before download; `UpdateFeatures` reports would-download/would-install results and read-only vacuum removals, then skips the final refresh.
 
@@ -669,11 +668,11 @@ ADR-0016: a feature's transfers must never end a run split between the new
 and the old revision. `installTransfers` (`updex/install.go`) runs per feature
 in two steps:
 
-1. **Stage.** `stageTransfer` selects the newest version, and downloads and
-   verifies it into the staging directory for every transfer of the feature.
-   It never changes a link. Staging continues after a failure, so each
-   transfer reports its own state.
-2. **Link.** Only when every transfer staged, `linkStaged` snapshots each
+1. **Stage.** `stageTransfer` selects each transfer's version and staged
+   path, downloading and verifying the image when needed. It never changes
+   a link. Staging continues after a failure, so each transfer reports its
+   own state.
+2. **Link.** Only when every transfer staged and the gate passed, `linkStaged` snapshots each
    old link (`Lstat` + `Readlink`; an absent link is recorded as absent; a
    regular file at the link path is backed up as a hard link beside it,
    `.<name>.raw.updex-backup-<pid>-<nanos>`, so its data can be put back; a
@@ -681,7 +680,7 @@ in two steps:
    cannot be backed up, before any link moves), then links the transfers
    through the client's runner one by one. When a link fails, it restores the
    links this call already moved with the same atomic temp-symlink-plus-rename
-   that `sysext.LinkToSysextAt` uses (an absent link is removed again; a
+   that `sysext.LinkImageAt` uses (an absent link is removed again; a
    backed-up regular file is renamed back over the link; tests reach the
    backup and the rename through the `backupLink` and `restoreRename` seams), reports the failure
    joined with every restore failure (`errors.Join`), and keeps any backup a
@@ -725,7 +724,7 @@ stage ──▶ for each transfer that would link: read the staged image
 
 The check sits on the shared path, so it covers a fresh download and the
 relink path alike: an image that was blocked stays staged, the next run finds
-it already current and the link missing, and the check runs again, so it links
+it already staged and the link still on the old version or missing, so it checks again and links
 once the host image is new enough (a reboot into a newer deployment, or a new
 staged one). `UpdateFeatures` and `EnableFeature{Now}` both go through it.
 `RollbackFeature` does not: it links an older image on purpose, and an older
@@ -761,9 +760,9 @@ passes or not; a refusal adds the `needs image >= <value>` result.
   64 KiB (`ErrReleaseFileTooLarge`). Such an image is snosi-shaped and cannot
   be judged; a silent fallback to the booted os-release could be older than
   the staged image and link a revision that breaks the next boot.
-- *A `sysext.LinkTargetAt` failure (no image the link step could link, for
-  example a target pattern with a compression suffix):* fail closed. The gate
-  must not depend on the link step failing later.
+- *No usable staged path for the selected version:* fail closed. If the
+  selected file is missing or is no longer a regular file, updex does not
+  substitute another staged version.
 - *bootc installed but failing:* fail closed, and only for features whose
   image has the key. bootc runs once per operation, and never when no image
   has the key.
