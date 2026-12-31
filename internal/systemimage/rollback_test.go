@@ -161,6 +161,8 @@ func fakeRollback(t *testing.T, runDir string, responses []string, toggle func(c
 	r.bootSync = bootSyncOps{
 		open:   func(string, int, uint32) (int, error) { return 0, nil },
 		syncfs: noop, fsync: noop, close: noop,
+		sync:     func() {},
+		readFile: func(string) ([]byte, error) { return nil, unix.ENOENT },
 	}
 	return r
 }
@@ -174,7 +176,7 @@ func TestRollbackStateAndStageConsent(t *testing.T) {
 	queuedWithStage := testStatus(imageA, imageB, imageC, true, false)
 	for _, tc := range []struct {
 		name, target, consent, before, after, toggle, err string
-		flushFailure                                      string
+		flushFailure, deviceFailure                       string
 		result                                            rollbackResult
 	}{
 		{name: "schedule rollback", target: imageB, before: old, after: queued, toggle: ":", result: rollbackResult{RollbackQueued: true, Changed: true}},
@@ -199,6 +201,15 @@ func TestRollbackStateAndStageConsent(t *testing.T) {
 		{name: "close failure after toggle", target: imageB, before: old, after: queued, toggle: ":", err: "Failed", flushFailure: "close"},
 		{name: "failed toggle and flush", target: imageB, before: old, after: queued, toggle: "exit 1", err: "Failed", flushFailure: "fsync"},
 		{name: "already queued but flush failed", target: imageB, before: queued, err: "Failed", flushFailure: "fsync"},
+		{name: "missing boot device identity keeps compatibility", target: imageB, before: old, after: queued, toggle: ":", deviceFailure: "read", result: rollbackResult{RollbackQueued: true, Changed: true}},
+		{name: "missing PARTUUID link keeps compatibility", target: imageB, before: queued, deviceFailure: "resolve", result: rollbackResult{RollbackQueued: true}},
+		{name: "PARTUUID for non-block file is not opened", target: imageB, before: queued, deviceFailure: "not a device", result: rollbackResult{RollbackQueued: true}},
+		{name: "located device cannot be opened", target: imageB, before: old, after: queued, toggle: ":", err: "Failed", deviceFailure: "open"},
+		{name: "device inspection failure closes descriptor", target: imageB, before: queued, err: "Failed", deviceFailure: "inspect"},
+		{name: "device identity changes after lookup", target: imageB, before: queued, err: "Failed", deviceFailure: "changed"},
+		{name: "block device fsync failure after toggle", target: imageB, before: old, after: queued, toggle: ":", err: "Failed", deviceFailure: "fsync"},
+		{name: "already queued but block device fsync failed", target: imageB, before: queued, err: "Failed", deviceFailure: "fsync"},
+		{name: "block device close failure", target: imageB, before: queued, err: "Failed", deviceFailure: "close"},
 		{name: "zero exit but order unchanged", target: imageB, before: old, after: old, toggle: ":", err: "Failed"},
 		{name: "zero exit but target changed", target: imageB, before: old, after: testStatus(imageA, imageD, "", true, false), toggle: ":", err: "Failed"},
 		{name: "zero exit but stage still present", target: imageB, before: withStage, consent: imageC, after: queuedWithStage, toggle: ":", err: "Failed"},
@@ -224,7 +235,22 @@ func TestRollbackStateAndStageConsent(t *testing.T) {
 				calls = append(calls, args[0])
 				return command(ctx, args...)
 			}
-			const bootFD = 42
+			const (
+				bootFD   = 42
+				deviceFD = 43
+				dev      = 2049
+			)
+			devicePath := partUUIDDir + testPartUUID
+			deviceOp := func(name string, fd int) error {
+				calls = append(calls, "device "+name)
+				if fd != deviceFD {
+					t.Errorf("device %s used fd %d, want %d", name, fd, deviceFD)
+				}
+				if name == tc.deviceFailure {
+					return unix.EIO
+				}
+				return nil
+			}
 			recordSync := func(name string, fd int) error {
 				calls = append(calls, name)
 				if fd != bootFD {
@@ -237,6 +263,12 @@ func TestRollbackStateAndStageConsent(t *testing.T) {
 			}
 			r.bootSync = bootSyncOps{
 				open: func(path string, flags int, _ uint32) (int, error) {
+					if path == devicePath {
+						if flags != unix.O_RDONLY|unix.O_NONBLOCK|unix.O_CLOEXEC {
+							t.Errorf("boot device opened with unexpected flags %#x", flags)
+						}
+						return deviceFD, deviceOp("open", deviceFD)
+					}
 					if path != "/boot" || flags != unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC {
 						t.Errorf("opened %s with flags %#x, want /boot with an automount-triggering directory open", path, flags)
 					}
@@ -253,8 +285,50 @@ func TestRollbackStateAndStageConsent(t *testing.T) {
 					return bootFD, recordSync("open", bootFD)
 				},
 				syncfs: func(fd int) error { return recordSync("syncfs", fd) },
-				fsync:  func(fd int) error { return recordSync("fsync", fd) },
-				close:  func(fd int) error { return recordSync("close", fd) },
+				fsync: func(fd int) error {
+					if fd == deviceFD {
+						return deviceOp("fsync", fd)
+					}
+					return recordSync("fsync", fd)
+				},
+				close: func(fd int) error {
+					if fd == deviceFD {
+						return deviceOp("close", fd)
+					}
+					return recordSync("close", fd)
+				},
+				sync: func() { calls = append(calls, "sync") },
+				readFile: func(path string) ([]byte, error) {
+					calls = append(calls, "read EFI")
+					if path != loaderDevicePartUUID {
+						t.Errorf("read unexpected EFI variable: %s", path)
+					}
+					if tc.deviceFailure == "read" {
+						return nil, unix.ENOENT
+					}
+					return testEFIVar(testPartUUID), nil
+				},
+				stat: func(path string, st *unix.Stat_t) error {
+					calls = append(calls, "stat PARTUUID")
+					if path != devicePath {
+						t.Errorf("looked up %s, want %s", path, devicePath)
+					}
+					if tc.deviceFailure == "resolve" {
+						return unix.ENOENT
+					}
+					st.Mode, st.Rdev = unix.S_IFBLK, dev
+					if tc.deviceFailure == "not a device" {
+						st.Mode = unix.S_IFREG
+					}
+					return nil
+				},
+				fstat: func(fd int, st *unix.Stat_t) error {
+					st.Mode, st.Rdev = unix.S_IFBLK, dev
+					if tc.deviceFailure == "changed" {
+						st.Rdev++
+					}
+					return deviceOp("inspect", fd)
+				},
 			}
 			var journal bytes.Buffer
 			c := serveTest(t, service{rollback: r, journal: log.New(&journal, "", 0)})
@@ -274,23 +348,43 @@ func TestRollbackStateAndStageConsent(t *testing.T) {
 			if tc.toggle != "" {
 				wantCalls = append(wantCalls, "rollback")
 			}
-			if tc.toggle != "" || tc.err == "" || tc.flushFailure != "" {
+			if tc.toggle != "" || tc.err == "" || tc.flushFailure != "" || tc.deviceFailure != "" {
 				wantCalls = append(wantCalls, "open")
 				if tc.flushFailure != "open" {
 					wantCalls = append(wantCalls, "syncfs", "fsync", "close")
 				}
-			}
-			if tc.toggle != "" {
-				wantCalls = append(wantCalls, "status")
+				if tc.toggle != "" {
+					wantCalls = append(wantCalls, "status")
+				}
+				wantCalls = append(wantCalls, "sync", "read EFI")
+				if tc.deviceFailure != "read" {
+					wantCalls = append(wantCalls, "stat PARTUUID")
+					if tc.deviceFailure != "resolve" && tc.deviceFailure != "not a device" {
+						wantCalls = append(wantCalls, "device open")
+						if tc.deviceFailure != "open" {
+							wantCalls = append(wantCalls, "device inspect")
+							if tc.deviceFailure != "inspect" && tc.deviceFailure != "changed" {
+								wantCalls = append(wantCalls, "device fsync")
+							}
+							wantCalls = append(wantCalls, "device close")
+						}
+					}
+				}
 			}
 			if !slices.Equal(calls, wantCalls) {
 				t.Errorf("calls = %v, want %v", calls, wantCalls)
 			}
-			if tc.flushFailure != "" {
+			skipped := tc.deviceFailure == "read" || tc.deviceFailure == "resolve" || tc.deviceFailure == "not a device"
+			if strings.Contains(journal.String(), "boot device cache flush skipped") != skipped {
+				t.Errorf("unexpected discovery diagnostic (want skipped: %t): %s", skipped, journal.String())
+			}
+			if tc.flushFailure != "" || (tc.deviceFailure != "" && !skipped) {
 				if msg := got.Parameters.Message; !strings.Contains(msg, "may not have been saved") ||
-					!strings.Contains(msg, "Restart normally") || strings.Contains(msg, "/boot") {
+					!strings.Contains(msg, "Restart normally") || strings.Contains(msg, "/boot") || strings.Contains(msg, devicePath) {
 					t.Errorf("flush failure did not give restart advice without leaking diagnostics: %q", msg)
 				}
+			}
+			if tc.flushFailure != "" {
 				if !strings.Contains(journal.String(), tc.flushFailure+" /boot: "+unix.EIO.Error()) {
 					t.Errorf("journal missing flush failure diagnostic: %s", journal.String())
 				}

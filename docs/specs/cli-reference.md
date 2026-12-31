@@ -696,6 +696,12 @@ needs systemd 262 or later. See the [Varlink interface](varlink-interface.md).
 
 The hidden `system-image-server` command is for [snosi socket activation](../design/overview.md#system-image-service), not the extension socket. Its image upgrade and rollback methods are not interactive CLI commands.
 
+If the system image rollback service reports that the boot order may not
+have been saved, restart normally rather than forcing the computer off.
+A missing boot device identity is recorded in the system journal as a
+skipped device flush; the service can still confirm the requested boot
+order, but not that the boot device cache was flushed.
+
 ### Global flags
 
 | Flag                | Description                                               |
