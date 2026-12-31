@@ -509,6 +509,11 @@ including the `hash *filename` binary form (the leading `*` is removed):
 abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789  myext_1.1.0.raw.xz
 ```
 
+A valid entry has exactly 64 hexadecimal characters in the hash field and a
+non-empty filename. Empty files and files containing only blank or `#` comment
+lines list no versions. If there is other content but no valid entry, the
+manifest is rejected. In a list with valid entries, invalid lines are skipped.
+
 When verification is enabled, provide a detached `SHA256SUMS.gpg` signature
 too. The manifest and detached signature fetches retry transient network
 failures and HTTP 5xx/429 with exponential backoff; response bodies are

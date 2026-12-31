@@ -232,10 +232,11 @@ Older than systemd 255 gets the accounts after the merge.
 
 ### Check errors
 
-If a component's manifest cannot be fetched or verified,
+If a component's manifest cannot be fetched, verified or parsed,
 `features check` reports `UPDATE=error` (JSON: `error`), continues reporting
-healthy components, and exits non-zero. Do not interpret an errored row as
-"up to date."
+healthy components, and exits non-zero. An HTTP 200 sign-in page in place of
+`SHA256SUMS` is an error even when signature verification is disabled. Do not
+interpret an errored row as "up to date."
 
 ### What "current" means
 
@@ -506,9 +507,9 @@ response of any status), `updex features update` run by systemd prints its
 normal output and warnings, adds the line
 `updex: no update source is reachable; skipping this run` and exits 0, so `updex-update.service` does not stay `failed` until the next
 successful run ([ADR-0018](../adr/0018-skip-an-update-run-when-every-source-is-unreachable.md)).
-A partial failure, a source that answered with an error status, a
-verification failure and a failed refresh still exit non-zero, and a run in
-an interactive shell still reports the error. `--json` output is unchanged.
+A partial failure, a source that answered with an error status or an invalid
+manifest, a verification failure and a failed refresh still exit non-zero,
+and a run in an interactive shell still reports the error. `--json` output is unchanged.
 `updex features update --suite-switch` never takes this skip: it exits
 non-zero, in text and with `--json`, so `updex-suite-switch.service` retries
 when the network comes up

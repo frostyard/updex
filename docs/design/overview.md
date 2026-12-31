@@ -156,6 +156,11 @@ CLI (cmd/daemon.go) ─┘                version, sysext, systemd, imagecompat
   `RunUnitPath` and `PackagedUnitPath` empty so a test never sees the host's
   runtime or packaged units
 - `UpdateFeatures` and `CheckFeatures` cache fetched manifests by `Transfer.Source.Path` only. Future changes that mix verification policy or auth by transfer for the same source URL need to revisit that cache key.
+- `getAvailableVersions` preserves `manifest.ErrInvalidManifest` from a
+  response that has data but no valid checksum entries; it does not return an
+  empty version list or cache the response. `CheckFeatures` puts the failure in
+  `CheckResult.Error`; `UpdateFeatures` wraps it in the returned error and does
+  not treat it as an unreachable source.
 - The feature SDK methods (`Features`, `UpdateFeatures`, `CheckFeatures`, `RollbackFeature`, enable/disable with `Now`) use `config.GetTransfersForFeature` only to find the transfers *associated* with a feature (it is in `Features` or in `RequisiteFeatures`), and then split them with `splitFeatureTransfers` (`updex/activation.go`) by the sysupdate.d(5) activation rule, `config.CheckTransferActivation` ([ADR-0017](../adr/0017-apply-the-feature-activation-rule-in-every-feature-path.md), #455): a transfer is *active* when `Features` is empty or one listed feature is enabled (OR) and every `RequisiteFeatures` entry is enabled (AND). The enabled set is the loaded domain's (`config.EnabledFeatureSet`) with the feature being processed forced to the state the command gives it: enabled for update, check, enable, rollback and the status read; disabled for disable. Only active transfers are downloaded, linked, vacuumed, rolled back and counted for rollback holds; the others are reported as `InactiveTransfer` (`inactive` in the JSON of update, check and enable). `DisableFeature{Now}` is the mirror: with the feature forced disabled, the transfers that stay active (another enabled feature in their `Features`) are *kept* (`KeptTransfer`) and only the others are removed; with nothing left to remove it runs no unmerge, no refresh and no refresh-gate preflight.
 - Error messages: lowercase, no trailing punctuation, wrapped with `fmt.Errorf("context: %w", err)`
 
