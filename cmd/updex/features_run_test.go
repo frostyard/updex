@@ -367,11 +367,9 @@ func TestRunFeaturesUpdate_JSONStdoutCarriesOnlyTheResult(t *testing.T) {
 	}
 }
 
-// TestRunFeaturesUpdate_TextShowsLinkedForRelink verifies that the update
-// table says "linked" for a transfer whose link this run moved to an image
-// that was already staged, instead of "up to date": the row changed state
-// and needs a reboot.
-func TestRunFeaturesUpdate_TextShowsLinkedForRelink(t *testing.T) {
+// A newer staged image needs no download, but isn't up to date if the link
+// still points to an older version. Test the preview and the actual update.
+func TestRunFeaturesUpdate_TextShowsStagedRelink(t *testing.T) {
 	configDir := t.TempDir()
 	targetDir := t.TempDir()
 
@@ -383,17 +381,26 @@ func TestRunFeaturesUpdate_TextShowsLinkedForRelink(t *testing.T) {
 	defer server.Close()
 	writeFeatureFile(t, configDir, "testfeature", true)
 	writeFeatureTransferFile(t, configDir, targetDir, "testext", "testfeature", server.URL)
-	// The newest image is already staged; only the sysext link is missing.
-	if err := os.WriteFile(filepath.Join(targetDir, "testext_1.0.0.raw"), extContent, 0644); err != nil {
-		t.Fatalf("stage the image: %v", err)
+	linkDir := t.TempDir()
+	setRuntimePaths(t, updex.RuntimePaths{SysextLinkDir: linkDir})
+	oldPath := filepath.Join(targetDir, "testext_1.0.0.raw")
+	newPath := filepath.Join(targetDir, "testext_2.0.0.raw")
+	for _, path := range []string{oldPath, newPath} {
+		if err := os.WriteFile(path, extContent, 0o644); err != nil {
+			t.Fatalf("stage the image: %v", err)
+		}
+	}
+	linkPath := filepath.Join(linkDir, "testext.raw")
+	if err := os.Symlink(oldPath, linkPath); err != nil {
+		t.Fatal(err)
 	}
 
 	oldDefinitions, oldNoRefresh, oldNoVac := definitions, noRefresh, featureUpdateNoVac
-	oldJSONOutput, oldSilent := clix.JSONOutput, clix.Silent
+	oldJSONOutput, oldSilent, oldDryRun := clix.JSONOutput, clix.Silent, clix.DryRun
 	oldGetEUID := getEUID
 	t.Cleanup(func() {
 		definitions, noRefresh, featureUpdateNoVac = oldDefinitions, oldNoRefresh, oldNoVac
-		clix.JSONOutput, clix.Silent = oldJSONOutput, oldSilent
+		clix.JSONOutput, clix.Silent, clix.DryRun = oldJSONOutput, oldSilent, oldDryRun
 		getEUID = oldGetEUID
 	})
 	definitions = configDir
@@ -403,26 +410,38 @@ func TestRunFeaturesUpdate_TextShowsLinkedForRelink(t *testing.T) {
 	clix.Silent = true
 	getEUID = func() int { return 0 }
 
-	output, err := captureStdout(t, func() error {
-		cmd := &cobra.Command{}
-		cmd.SetContext(t.Context())
-		return runFeaturesUpdate(cmd, nil)
-	})
-	if err != nil {
-		t.Fatalf("runFeaturesUpdate failed: %v", err)
-	}
-	var row string
-	for _, line := range strings.Split(output, "\n") {
-		if strings.Contains(line, "testext") {
-			row = line
-		}
-	}
-	fields := strings.Fields(row)
-	if len(fields) != 4 || fields[3] != "linked" {
-		t.Errorf("expected STATUS 'linked' for the relinked transfer, got row %q", row)
-	}
-	if strings.Contains(output, "up to date") {
-		t.Errorf("a relink must not read as up to date:\n%s", output)
+	for _, tc := range []struct {
+		name       string
+		dryRun     bool
+		wantStatus string
+		wantTarget string
+	}{
+		{name: "preview", dryRun: true, wantStatus: "would link", wantTarget: oldPath},
+		{name: "apply", wantStatus: "linked", wantTarget: newPath},
+		{name: "preview already linked", dryRun: true, wantStatus: "up to date", wantTarget: newPath},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clix.DryRun = tc.dryRun
+			cmd := &cobra.Command{}
+			cmd.SetContext(t.Context())
+			var out bytes.Buffer
+			cmd.SetOut(&out)
+			if err := runFeaturesUpdate(cmd, nil); err != nil {
+				t.Fatalf("runFeaturesUpdate failed: %v", err)
+			}
+			var row string
+			for _, line := range strings.Split(out.String(), "\n") {
+				if strings.Contains(line, "testext") {
+					row = strings.Join(strings.Fields(line), " ")
+				}
+			}
+			if want := "testfeature testext 2.0.0 " + tc.wantStatus; row != want {
+				t.Errorf("row = %q, want %q", row, want)
+			}
+			if got, err := os.Readlink(linkPath); err != nil || got != tc.wantTarget {
+				t.Errorf("link = %q (%v), want %q", got, err, tc.wantTarget)
+			}
+		})
 	}
 }
 

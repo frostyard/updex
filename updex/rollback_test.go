@@ -42,18 +42,18 @@ func (r failingVersionRunner) LinkVersionAt(t *config.Transfer, dir, version str
 	return r.recordingRunner.LinkVersionAt(t, dir, version)
 }
 
-// failingUpdateLinkRunner fails LinkToSysextAt (the update link step) for one
+// failingUpdateLinkRunner fails LinkImageAt (the update link step) for one
 // component. LinkVersionAt, which a rollback uses, still works.
 type failingUpdateLinkRunner struct {
 	*recordingRunner
 	failComponent string
 }
 
-func (r failingUpdateLinkRunner) LinkToSysextAt(t *config.Transfer, dir string) error {
+func (r failingUpdateLinkRunner) LinkImageAt(t *config.Transfer, dir, path string) error {
 	if t.Component == r.failComponent {
 		return errors.New("injected link failure")
 	}
-	return r.recordingRunner.LinkToSysextAt(t, dir)
+	return r.recordingRunner.LinkImageAt(t, dir, path)
 }
 
 // rollbackFixture is a featureLinkFixture with a recording runner and helpers
@@ -697,7 +697,7 @@ func TestRollbackFeature_LockHeld(t *testing.T) {
 // A runner that cannot link a given version is refused cleanly, before any
 // change.
 func TestRollbackFeature_RunnerWithoutLinkVersionIsRefused(t *testing.T) {
-	runner := failingLinkRunner{PathSysextRunner: &sysext.DefaultRunner{}}
+	runner := failingLinkRunner{ImageSysextRunner: &sysext.DefaultRunner{}}
 	f := &rollbackFixture{featureLinkFixture: newFeatureLinkFixtureWithRunner(t, runner, "alpha")}
 	f.setup("alpha", "3.0.0", "1.0.0", "2.0.0", "3.0.0")
 

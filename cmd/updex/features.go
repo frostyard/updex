@@ -45,7 +45,7 @@ SUBCOMMANDS:
   list     Show all features and their status
   enable   Enable a feature (optionally download immediately)
   disable  Disable a feature (optionally remove files)
-  update   Download newest versions for all enabled features, or the named ones
+  update   Link updates for all enabled features, or the named ones
   check    Check for available updates across all enabled features, or the named ones
   rollback Link a feature to an older staged version and hold updates`,
 		Example: `  # List all features
@@ -200,12 +200,12 @@ func newFeaturesUpdateCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "update [FEATURE...]",
 		Short: "Update all enabled features, or the named ones",
-		Long: `Download and install newest versions for all enabled features, or only
-for the features named on the command line.
+		Long: `Update all enabled features, or only those named on the command line.
 
-With no FEATURE argument, iterates over all enabled features and their
-associated transfers, downloading the newest available version for each
-component.
+With no FEATURE argument, updates active transfers for every enabled feature.
+For each transfer, use a staged version if it is newer than the newest
+published version. Otherwise use the newest published version, downloading
+it if needed. The selected image must pass compatibility checks before linking.
 
 With FEATURE arguments, only those features are updated; every other enabled
 feature is left untouched. A name that is not a feature of the loaded domain,
@@ -257,8 +257,9 @@ a failed refresh. At an interactive shell
 both cases are errors. A --suite-switch run keeps the error in both cases, so
 the packaged service can retry.
 
-Use --dry-run (global flag) to preview downloads, installs, refreshes, and
-vacuum removals without modifying filesystem or sysext state.
+Use --dry-run (global flag) to preview an update without modifying filesystem
+or sysext state. The STATUS column says "would link" when the selected image
+is already staged and would be linked without a download.
 
 Requires root privileges.`,
 		Example: `  # Update all enabled features

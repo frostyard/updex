@@ -33,9 +33,9 @@ type slowRunner struct {
 	delay time.Duration
 }
 
-func (r *slowRunner) LinkToSysextAt(t *config.Transfer, dir string) error {
+func (r *slowRunner) LinkImageAt(t *config.Transfer, dir, path string) error {
 	time.Sleep(r.delay)
-	return r.DefaultRunner.LinkToSysextAt(t, dir)
+	return r.DefaultRunner.LinkImageAt(t, dir, path)
 }
 
 // limitHost is a host whose features are updated by the real client.

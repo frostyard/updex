@@ -1317,3 +1317,88 @@ func TestUpdateFeatures_RefreshGate_MergedVersionEqualsLink(t *testing.T) {
 		t.Errorf("bootc ran %d times: the merged version equals the link, so nothing is checked", h.bootc.calls)
 	}
 }
+
+func TestUpdateFeatures_DryRunWouldLinkCompatibleUnpublishedImage(t *testing.T) {
+	const imageVersion = "20261001000000"
+	h := newMinImageHost(t, bootcNotInstalled(), osRelease20261001,
+		minComp{name: "tool", feature: "toolfeature", versions: map[string][]byte{oldVersion: sysextImage(t, "tool", "")}},
+	)
+	h.preinstall("tool", oldVersion, true)
+	h.preinstallImage("tool", newVersion, sysextImage(t, "tool", imageVersion), false)
+
+	results, err := h.update(UpdateFeaturesOptions{DryRun: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const message = "Would link staged version " + newVersion
+	preview := results["tool"]
+	if !preview.DryRun || preview.Version != newVersion || preview.Downloaded || preview.Installed || preview.Linked ||
+		preview.NextBootImageVersion != imageVersion || preview.NeedsImage != "" || preview.NextActionMessage != message {
+		t.Errorf("dry run = %+v, want a compatible %s preview with no download or install", preview, newVersion)
+	}
+	if output := h.out.String(); !strings.Contains(output, message) || strings.Contains(output, "already installed and current") {
+		t.Errorf("dry-run progress = %q, want %q and no current-version claim", output, message)
+	}
+	if got := h.linked("tool"); got != oldVersion {
+		t.Fatalf("dry-run link = %q, want %s", got, oldVersion)
+	}
+
+	results, err = h.update(UpdateFeaturesOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if actual, linked := results["tool"], h.linked("tool"); actual.Version != newVersion || !actual.Linked || actual.Downloaded || linked != newVersion {
+		t.Errorf("real run = %+v, link = %q; want %s linked without a download", actual, linked, newVersion)
+	}
+}
+
+func TestUpdateFeatures_UnpublishedStagedImageBlocksWholeFeature(t *testing.T) {
+	h := newMinImageHost(t, bootcNotInstalled(), osRelease20261001,
+		minComp{name: "first", feature: "pair", versions: map[string][]byte{newVersion: sysextImage(t, "first", "")}},
+		minComp{name: "second", feature: "pair", versions: map[string][]byte{oldVersion: sysextImage(t, "second", "")}},
+	)
+	h.preinstall("first", oldVersion, true)
+	h.preinstall("second", oldVersion, true)
+	h.preinstallImage("second", newVersion, sysextImage(t, "second", "20261101000000"), false)
+
+	for _, dryRun := range []bool{true, false} {
+		results, err := h.update(UpdateFeaturesOptions{DryRun: dryRun})
+		if err != nil {
+			t.Fatal(err)
+		}
+		first, second := results["first"], results["second"]
+		if second.Version != newVersion || second.Downloaded || second.Linked || second.Installed ||
+			second.NeedsImage != "needs image >= 20261101000000" {
+			t.Errorf("dry run=%v: second = %+v, want the unpublished staged version blocked", dryRun, second)
+		}
+		if !first.NotLinked || first.Linked || first.Installed {
+			t.Errorf("dry run=%v: first = %+v, want no partial install", dryRun, first)
+		}
+		if h.linked("first") != oldVersion || h.linked("second") != oldVersion {
+			t.Fatal("a link moved despite the staged image's minimum version")
+		}
+	}
+}
+
+type bootcStatusFunc func(context.Context) ([]byte, error)
+
+func (f bootcStatusFunc) Status(ctx context.Context) ([]byte, error) { return f(ctx) }
+
+func TestUpdateFeatures_LinksCheckedImageWhenAnotherIsStaged(t *testing.T) {
+	h := newMinImageHost(t, bootcNotInstalled(), osRelease20261001,
+		minComp{name: "tool", feature: "toolfeature", versions: map[string][]byte{oldVersion: sysextImage(t, "tool", "")}},
+	)
+	h.preinstall("tool", oldVersion, true)
+	h.preinstallImage("tool", newVersion, sysextImage(t, "tool", "20261001000000"), false)
+	// Another producer stages a version while the compatibility check is
+	// resolving the next boot. It is not the image selected for this run.
+	h.client.config.BootcRunner = bootcStatusFunc(func(ctx context.Context) ([]byte, error) {
+		h.preinstall("tool", "3.0.0", false)
+		return h.bootc.Status(ctx)
+	})
+
+	result := mustUpdate(t, h)["tool"]
+	if result.Version != newVersion || !result.Linked || result.Downloaded || h.linked("tool") != newVersion {
+		t.Errorf("update = %+v, link = %q; want only the checked %s", result, h.linked("tool"), newVersion)
+	}
+}

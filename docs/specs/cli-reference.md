@@ -297,11 +297,25 @@ refresh would activate. With `--no-refresh` nothing is listed, because nothing
 is refreshed. The warning does not prevent the activation. It sees only links
 of transfers that updex's definitions describe.
 
+### Which version an update uses
+
+`features update` reports the version it links or leaves in place, not just
+the newest version listed by the source. If a newer image is already staged,
+updex uses it without downloading the older published version. Before moving
+a link it checks the selected image against the base image that boots next.
+A blocked update reports the version it could not link and leaves the old
+links in place. [Rollback holds](#rolling-back) still apply.
+
+With `--dry-run`, a staged image that passes the check and would move the
+link is shown as `would link`, not `up to date`. Its JSON `next_action_message` is
+`Would link staged version <version>`. It records no download or install,
+and the link stays unchanged.
+
 ### A feature's transfers update together
 
 `features update` (and
-`features enable --now`) downloads every transfer of a feature first and links
-them all only when every download succeeded. If one fails, the feature keeps
+`features enable --now`) prepares every transfer of a feature first and links
+them together only when staging and compatibility checks succeed. If one fails, the feature keeps
 all its old links, the images already downloaded stay on disk for the next run,
 and the table shows the failure on that transfer and
 `not linked: another transfer of feature <name> failed` on the others. Other
@@ -386,7 +400,7 @@ can set `UPDEX_MIN_IMAGE_VERSION=<digits>` in its
 `usr/lib/extension-release.d/extension-release.<name>` (snosi sets it by hand,
 only on a revision that depends on a base change; `systemd-sysext` ignores the
 key). After the download and before the link, `features update` (and
-`features enable --now`) reads the key from the downloaded image, without
+`features enable --now`) reads the key from the selected staged image, without
 mounting it, and compares it with the `IMAGE_VERSION` of the image that boots
 next: the rollback deployment when `bootc status --json` reports a queued
 rollback (`rollbackQueued`), else the staged deployment if it is ready to

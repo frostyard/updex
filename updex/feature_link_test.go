@@ -91,7 +91,7 @@ type featureLinkFixture struct {
 
 // newFeatureLinkFixture writes feature "grp" with one transfer per component
 // and, for each, stages and links version 1.0.0 (the state before an update).
-func newFeatureLinkFixture(t *testing.T, runnerWrap func(sysext.PathSysextRunner) sysext.PathSysextRunner, components ...string) *featureLinkFixture {
+func newFeatureLinkFixture(t *testing.T, runnerWrap func(sysext.ImageSysextRunner) sysext.ImageSysextRunner, components ...string) *featureLinkFixture {
 	t.Helper()
 	var runner sysext.SysextRunner = &sysext.DefaultRunner{}
 	if runnerWrap != nil {
@@ -299,27 +299,27 @@ func TestUpdateFeatures_FeatureFailureDoesNotStopOtherFeatures(t *testing.T) {
 // failingLinkRunner links through the real runner but fails for one
 // component, as a link that cannot be created would.
 type failingLinkRunner struct {
-	sysext.PathSysextRunner
+	sysext.ImageSysextRunner
 	failComponent string
 }
 
-func (r failingLinkRunner) LinkToSysextAt(t *config.Transfer, dir string) error {
+func (r failingLinkRunner) LinkImageAt(t *config.Transfer, dir, path string) error {
 	if t.Component == r.failComponent {
 		return errors.New("injected link failure")
 	}
-	return r.PathSysextRunner.LinkToSysextAt(t, dir)
+	return r.ImageSysextRunner.LinkImageAt(t, dir, path)
 }
 
 // linkThenFailRunner performs the real link for failComponent and then
 // returns an error, like a runner that changes the destination before it
 // fails.
 type linkThenFailRunner struct {
-	sysext.PathSysextRunner
+	sysext.ImageSysextRunner
 	failComponent string
 }
 
-func (r linkThenFailRunner) LinkToSysextAt(t *config.Transfer, dir string) error {
-	if err := r.PathSysextRunner.LinkToSysextAt(t, dir); err != nil {
+func (r linkThenFailRunner) LinkImageAt(t *config.Transfer, dir, path string) error {
+	if err := r.ImageSysextRunner.LinkImageAt(t, dir, path); err != nil {
 		return err
 	}
 	if t.Component == r.failComponent {
@@ -333,8 +333,8 @@ func (r linkThenFailRunner) LinkToSysextAt(t *config.Transfer, dir string) error
 // transfer's result, and the result says the link may point at the new
 // version.
 func TestUpdateFeatures_RestoreFailureOfTheFailingTransferIsReported(t *testing.T) {
-	f := newFeatureLinkFixture(t, func(r sysext.PathSysextRunner) sysext.PathSysextRunner {
-		return linkThenFailRunner{PathSysextRunner: r, failComponent: "beta"}
+	f := newFeatureLinkFixture(t, func(r sysext.ImageSysextRunner) sysext.ImageSysextRunner {
+		return linkThenFailRunner{ImageSysextRunner: r, failComponent: "beta"}
 	}, "alpha", "beta")
 	f.makeRegularFileAtLink("beta", "original image")
 
@@ -377,8 +377,8 @@ func TestUpdateFeatures_RestoreFailureOfTheFailingTransferIsReported(t *testing.
 // A link that fails part-way restores the links this run already moved, and
 // no transfer reports success.
 func TestUpdateFeatures_LinkFailurePartWayRestoresLinks(t *testing.T) {
-	f := newFeatureLinkFixture(t, func(r sysext.PathSysextRunner) sysext.PathSysextRunner {
-		return failingLinkRunner{PathSysextRunner: r, failComponent: "beta"}
+	f := newFeatureLinkFixture(t, func(r sysext.ImageSysextRunner) sysext.ImageSysextRunner {
+		return failingLinkRunner{ImageSysextRunner: r, failComponent: "beta"}
 	}, "alpha", "beta")
 
 	results, err := f.update()
@@ -418,8 +418,8 @@ func TestUpdateFeatures_LinkFailurePartWayRestoresLinks(t *testing.T) {
 // A link that fails part-way on a first install (no old link) removes the
 // link the run already created.
 func TestUpdateFeatures_LinkFailurePartWayRemovesNewLinks(t *testing.T) {
-	f := newFeatureLinkFixture(t, func(r sysext.PathSysextRunner) sysext.PathSysextRunner {
-		return failingLinkRunner{PathSysextRunner: r, failComponent: "beta"}
+	f := newFeatureLinkFixture(t, func(r sysext.ImageSysextRunner) sysext.ImageSysextRunner {
+		return failingLinkRunner{ImageSysextRunner: r, failComponent: "beta"}
 	}, "alpha", "beta")
 	for _, c := range []string{"alpha", "beta"} {
 		if err := os.Remove(filepath.Join(f.linkDir, c+".raw")); err != nil {
@@ -490,8 +490,8 @@ func regularFileAt(t *testing.T, path, content string) bool {
 // and put back when a later transfer's link fails: the file is not lost and
 // the transfer that moved does not stay on its new link.
 func TestUpdateFeatures_RegularFileAtLinkIsRestoredAfterLinkFailure(t *testing.T) {
-	f := newFeatureLinkFixture(t, func(r sysext.PathSysextRunner) sysext.PathSysextRunner {
-		return failingLinkRunner{PathSysextRunner: r, failComponent: "beta"}
+	f := newFeatureLinkFixture(t, func(r sysext.ImageSysextRunner) sysext.ImageSysextRunner {
+		return failingLinkRunner{ImageSysextRunner: r, failComponent: "beta"}
 	}, "alpha", "beta")
 	f.makeRegularFileAtLink("alpha", "original image")
 
@@ -569,8 +569,8 @@ func TestUpdateFeatures_DirectoryAtLinkIsRefusedBeforeAnyChange(t *testing.T) {
 // A restore that fails is an error, in the transfer's result and in the error
 // UpdateFeatures returns, and the backup stays for an operator to recover.
 func TestUpdateFeatures_RestoreFailureIsReported(t *testing.T) {
-	f := newFeatureLinkFixture(t, func(r sysext.PathSysextRunner) sysext.PathSysextRunner {
-		return failingLinkRunner{PathSysextRunner: r, failComponent: "beta"}
+	f := newFeatureLinkFixture(t, func(r sysext.ImageSysextRunner) sysext.ImageSysextRunner {
+		return failingLinkRunner{ImageSysextRunner: r, failComponent: "beta"}
 	}, "alpha", "beta")
 	f.makeRegularFileAtLink("alpha", "original image")
 
@@ -822,5 +822,32 @@ func writeMergedState(t *testing.T, hierarchy, origin string) {
 	}
 	if err := os.WriteFile(filepath.Join(dir, "origin"), []byte(origin), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A source that withdrew 2.0.0 must not make update report (or link) 1.0.0
+// when 2.0.0 is still staged and no rollback holds the feature.
+func TestUpdateFeatures_ReportsUnpublishedStagedVersion(t *testing.T) {
+	f := newFeatureLinkFixture(t, nil, "alpha")
+	f.servers["alpha"].unpublish("2.0.0")
+	if err := os.WriteFile(filepath.Join(f.targetDir, "alpha_2.0.0.raw"), []byte("staged image"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, wantLinked := range []bool{true, false} {
+		results, err := f.update()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := resultsByComponent(t, results)["alpha"]
+		if got.Version != "2.0.0" || got.Downloaded || !got.Installed || got.Linked != wantLinked {
+			t.Errorf("update = %+v, want 2.0.0 installed, not downloaded, linked=%v", got, wantLinked)
+		}
+		if target := f.linkTarget("alpha"); target != "alpha_2.0.0.raw" {
+			t.Errorf("link = %s, want alpha_2.0.0.raw", target)
+		}
+	}
+	if got := f.servers["alpha"].fileGets.Load(); got != 0 {
+		t.Errorf("image requests = %d, want 0", got)
 	}
 }

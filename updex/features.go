@@ -1316,9 +1316,12 @@ func (c *Client) updateFeatures(ctx context.Context, opts UpdateFeaturesOptions,
 					result.Installed = true
 					c.msg("Installed version %s", v)
 				}
+			} else if in.wouldLink {
+				result.NextActionMessage = "Would link staged version " + v
+				c.msg("%s for %s", result.NextActionMessage, result.Component)
 			} else {
 				result.Installed = true
-				if outcome.Relinked && !opts.DryRun {
+				if outcome.Relinked {
 					// The image was already staged but the systemd-sysext link
 					// pointed elsewhere (another updater such as
 					// systemd-sysupdate advanced its own staging symlink without
