@@ -426,6 +426,9 @@ func runFeaturesUpdate(cmd *cobra.Command, args []string) error {
 				status = "linked"
 			} else if r.Installed {
 				status = "up to date"
+			} else if r.DryRun {
+				// No download is needed, but the staged image is not linked yet.
+				status = "would link"
 			}
 			table.Rowf("%s\t%s\t%s\t%s\n", fr.Feature, r.Component, r.Version, status)
 		}

@@ -912,9 +912,9 @@ func TestCatalogAdd_CompressedTargetPatternRollback(t *testing.T) {
 
 	_, err := client.CatalogAdd(t.Context(), name, CatalogAddOptions{})
 	// A target pattern with a compression suffix never matches the
-	// decompressed file, so sysext.LinkTargetAt fails and the minimum image
-	// version gate fails closed with that error before the link step. The
-	// rollback is the same as for an injected link failure.
+	// decompressed file, so resolving the selected staged image path fails
+	// before the compatibility gate and link step. The rollback is the same
+	// as for an injected link failure.
 	if errors.Is(err, linkErr) || !strings.Contains(err.Error(), "cannot check the minimum image version") {
 		t.Fatalf("CatalogAdd error = %v, want the minimum image version gate's error", err)
 	}

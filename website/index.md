@@ -44,7 +44,9 @@ From v2.2.0, `features update` and `features check` take feature names. With no 
 
 If a newer extension image is already staged, `features update` checks and
 reports that version even if the source now offers only an older one. It does
-not download the older image or undo a rollback hold.
+not download the older image or undo a rollback hold. To preview, run
+`sudo updex --dry-run features update`. A staged image that passes the check
+and would move the link is marked `would link`; the preview changes nothing.
 
 If Updex reports `needs image >= …`, the extension stays downloaded but
 unlinked until a new enough base image is ready to boot. Downloading the

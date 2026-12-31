@@ -31,10 +31,8 @@ type installOutcome struct {
 	// dry run that it would be.
 	Downloaded bool
 
-	// Relinked reports that nothing was downloaded because the image was
-	// already staged and current, but the systemd-sysext link had to be
-	// changed to point at it (it was missing, dangling, or pointed at another
-	// image). It is always false in a dry run, which never links.
+	// Relinked reports that the systemd-sysext link moved to an image that
+	// was already staged, without a download. It is always false in a dry run.
 	Relinked bool
 }
 
@@ -166,6 +164,10 @@ type transferInstall struct {
 	// outcome reports what was staged. It is set whenever staging succeeded,
 	// also when err is set because the link step did not run or was undone.
 	outcome installOutcome
+
+	// wouldLink is set in a dry run when the selected staged image passed
+	// the gate and the feature would link it without a download.
+	wouldLink bool
 
 	// err is why the transfer is not installed: its own stage or link
 	// failure, or errNotLinked when another transfer of its feature failed.
@@ -411,6 +413,9 @@ func (c *Client) installTransfers(ctx context.Context, feature string, transfers
 		return results
 	}
 	if opts.DryRun {
+		for i := range results {
+			results[i].wouldLink = staged[i].linkTarget != ""
+		}
 		return results
 	}
 

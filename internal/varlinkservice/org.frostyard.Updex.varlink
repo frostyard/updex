@@ -84,8 +84,9 @@ type FeatureSteps (
   failed: ?[]string
 )
 
-# Downloads and installs the newest version of every enabled feature and
-# refreshes the merged extensions, as "updex features update" does. A reply
+# Updates every enabled feature, using a newer staged image in preference to
+# the published one, then tries to refresh the merged extensions, as
+# "updex features update" does. A reply
 # without an error does not always mean that the new versions run now: the
 # refresh can be left out, and a component can be held at its version. There is
 # one reply, when the update has ended. After 5 minutes the update downloads

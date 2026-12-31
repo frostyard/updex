@@ -306,6 +306,11 @@ a link it checks the selected image against the base image that boots next.
 A blocked update reports the version it could not link and leaves the old
 links in place. [Rollback holds](#rolling-back) still apply.
 
+With `--dry-run`, a staged image that passes the check and would move the
+link is shown as `would link`, not `up to date`. Its JSON `next_action_message` is
+`Would link staged version <version>`. It records no download or install,
+and the link stays unchanged.
+
 ### A feature's transfers update together
 
 `features update` (and
