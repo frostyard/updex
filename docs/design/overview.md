@@ -1539,14 +1539,23 @@ boot order with an unlocked stage that could still apply returns
 booted digest cancels a pending rollback; replaying a request after booting
 the desired image does not queue the image just left.
 
-The lock is held through `bootc rollback` and a second status read, including
-a read after a nonzero exit. Success after a toggle requires unchanged booted
-and rollback digests, the requested `rollbackQueued` value, and no staged
-deployment. The reply reports `changed`, `rollbackQueued` and
-`discardedStagedUpdate`. `Failed` does not prove nothing changed; neither does
-a lost connection. Refresh status; never auto-retry. The lock coordinates
-with the stager and `snosi-stream`, not an administrator running bootc by hand.
-`RollBack` does not rewrite the stager's historical result or reboot the host.
+The lock is held through `bootc rollback`, the `/boot` flush and a second
+status read. The service flushes even after a nonzero exit because bootc may
+already have rewritten the boot menu. It also flushes before acknowledging an
+already satisfied request because a manual bootc command may have just set the
+order. The service opens `/boot` as a read-only directory (not `O_PATH`, which
+would not trigger an automount), calls `syncfs` for filesystem writeback and
+then `fsync` to flush the device cache on FAT, and closes the descriptor.
+
+Success after a toggle also requires unchanged booted and rollback digests,
+the requested `rollbackQueued` value, and no staged deployment. The reply
+reports `changed`, `rollbackQueued` and `discardedStagedUpdate`. If the flush
+fails, `Failed` warns that the boot order change may not have been saved and
+advises a normal restart rather than forcing the computer off. `Failed` does
+not prove nothing changed; neither does a lost connection. Refresh status;
+never auto-retry. The lock coordinates with the stager and `snosi-stream`, not
+an administrator running bootc by hand. `RollBack` does not rewrite the
+stager's historical result or reboot the host.
 
 The journal records authorization and command failures. A call disconnected
 before mutation does not start one; a started run is not timed out or stopped
