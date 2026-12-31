@@ -1,2 +1,2 @@
 ### Fixed
-- Going back to the previous system image now saves the boot order to disk before reporting success. If it cannot confirm the save, the service advises restarting normally rather than forcing the computer off.
+- In 2.8.1, going back to the previous system image added a flush of the filesystem at `/boot`. If that flush failed, the service advised restarting normally rather than forcing the computer off.

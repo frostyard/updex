@@ -1538,19 +1538,33 @@ boot order with an unlocked stage that could still apply returns
 booted digest cancels a pending rollback; replaying a request after booting
 the desired image does not queue the image just left.
 
-The lock is held through `bootc rollback`, the `/boot` flush and a second
-status read. The service flushes even after a nonzero exit because bootc may
-already have rewritten the boot menu. It also flushes before acknowledging an
-already satisfied request because a manual bootc command may have just set the
-order. The service opens `/boot` as a read-only directory (not `O_PATH`, which
-would not trigger an automount), calls `syncfs` for filesystem writeback and
-then `fsync` to flush the device cache on FAT, and closes the descriptor.
+The lock is held through `bootc rollback`, the `/boot` flush, a second status
+read, and the final device flush ([ADR-0030](../adr/0030-flush-the-booted-esp-after-rollback.md)).
+The service flushes even after a nonzero exit or an unreadable second status
+because bootc may already have rewritten the boot menu. It also flushes
+before acknowledging an already satisfied request because a manual bootc
+command may have just set the order. The existing `/boot` flush opens the
+directory read-only (not `O_PATH`, which would not trigger an automount),
+calls `syncfs` then `fsync`, and closes the descriptor.
 
-Success after a toggle also requires unchanged booted and rollback digests,
-the requested `rollbackQueued` value, and no staged deployment. The reply
-reports `changed`, `rollbackQueued` and `discardedStagedUpdate`. If the flush
-fails, `Failed` warns that the boot order change may not have been saved and
-advises a normal restart rather than forcing the computer off. `Failed` does
+Encrypted Snow can leave the EFI System Partition (ESP) unmounted outside
+bootc's private mount. The service follows the `/boot` flush with Linux
+`sync()` (no error return), then reads the boot loader's EFI
+`LoaderDevicePartUUID` and resolves the booted ESP under
+`/dev/disk/by-partuuid/`, independent of any ESP mount. It opens only a
+block device read-only, checks the open descriptor against the discovered
+device, then calls `fsync` on it. If discovery fails, the journal says that
+the device cache flush was skipped. This alone does not fail the request:
+the legacy `/boot` flush and bootc checks still determine the reply on such
+hosts. A success reply in that case does not confirm ESP cache durability.
+
+Success after a toggle also requires a zero exit, unchanged booted and
+rollback digests, the requested `rollbackQueued` value, and no staged
+deployment. The reply reports `changed`, `rollbackQueued` and
+`discardedStagedUpdate`. If the `/boot` flush fails or the discovered block
+device cannot be opened, checked, flushed or closed, `Failed` warns that the
+boot order change may not have been saved and advises a normal restart rather
+than forcing the computer off. `Failed` does
 not prove nothing changed; neither does a lost connection. Refresh status;
 never auto-retry. The lock coordinates with the stager and `snosi-stream`, not
 an administrator running bootc by hand. `RollBack` does not rewrite the

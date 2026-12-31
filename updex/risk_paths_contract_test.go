@@ -1053,6 +1053,8 @@ func TestRiskPathsListCoversHighRiskFiles(t *testing.T) {
 		"internal/varlinkservice/server.go",
 		"internal/varlinkpeer/peer.go",
 		"internal/varlinkpeer/polkit.go",
+		"internal/systemimage/boot_sync.go",
+		"internal/systemimage/rollback.go",
 		"internal/systemimage/server.go",
 		"internal/systemimage/stager.go",
 		"cmd/updex/system_image.go",

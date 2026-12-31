@@ -12,6 +12,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -67,9 +68,12 @@ func Serve(ctx context.Context, conn *net.UnixConn, journal *log.Logger) error {
 	s := service{
 		journal: journal, command: stagerCommand, identify: varlinkpeer.IdentifyWithPIDFD, authorize: varlinkpeer.AskPolkit,
 		rollback: rollbackRunner{
-			runDir:   snosiRunDir,
-			command:  bootcCommand,
-			bootSync: bootSyncOps{open: unix.Open, syncfs: unix.Syncfs, fsync: unix.Fsync, close: unix.Close},
+			runDir:  snosiRunDir,
+			command: bootcCommand,
+			bootSync: bootSyncOps{
+				open: unix.Open, syncfs: unix.Syncfs, fsync: unix.Fsync, close: unix.Close,
+				sync: unix.Sync, readFile: os.ReadFile, stat: unix.Stat, fstat: unix.Fstat,
+			},
 		},
 	}
 	return s.serve(ctx, conn)

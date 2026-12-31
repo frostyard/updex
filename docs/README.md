@@ -139,6 +139,8 @@ frostyard/core, see [org-adrs.md](org-adrs.md).
   `features disable` removes the feature's own links; amends ADR-0017
 - [ADR-0029](adr/0029-select-a-system-image-instead-of-toggling-rollback.md) —
   request a wanted image rather than exposing the bootc rollback toggle
+- [ADR-0030](adr/0030-flush-the-booted-esp-after-rollback.md) —
+  explicitly flush the booted ESP block device after system-wide writeback
 
 ### Design
 

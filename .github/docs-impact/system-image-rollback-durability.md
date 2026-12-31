@@ -1,3 +1,3 @@
 # Docs impact
 
-Only the snosi system image service changes: it flushes the boot partition before confirming the requested order and advises a normal restart if the flush fails. The public guide's extension rollback and separate manual `bootc rollback` instructions still apply.
+The 2.8.1 rollback change affected only the snosi system image service: it added a flush of the filesystem at `/boot` before confirming the requested order and advised a normal restart if that flush failed. The public guide's extension rollback and separate manual `bootc rollback` instructions still apply.
