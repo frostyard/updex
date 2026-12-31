@@ -21,6 +21,7 @@ const (
 	snosiRunDir   = "/run/snosi"
 	stageLock     = "update-stage.lock"
 	statusTimeout = 30 * time.Second
+	bootDir       = "/boot"
 )
 
 var imageDigest = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
@@ -70,8 +71,37 @@ type rollbackResult struct {
 }
 
 type rollbackRunner struct {
-	runDir  string
-	command func(context.Context, ...string) *exec.Cmd
+	runDir   string
+	command  func(context.Context, ...string) *exec.Cmd
+	bootSync bootSyncOps
+}
+
+// bootSyncOps lets tests check the flush without touching the host's /boot.
+type bootSyncOps struct {
+	open                 func(string, int, uint32) (int, error)
+	syncfs, fsync, close func(int) error
+}
+
+func (ops bootSyncOps) flush() error {
+	// O_PATH would open the automount itself without triggering the mount.
+	fd, err := ops.open(bootDir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return fmt.Errorf("open /boot: %w", err)
+	}
+
+	var syncErr, flushErr, closeErr error
+	if err := ops.syncfs(fd); err != nil {
+		syncErr = fmt.Errorf("syncfs /boot: %w", err)
+	}
+	// On FAT, syncfs writes back the filesystem but does not flush the
+	// device cache. Attempt fsync even if syncfs reported a writeback error.
+	if err := ops.fsync(fd); err != nil {
+		flushErr = fmt.Errorf("fsync /boot: %w", err)
+	}
+	if err := ops.close(fd); err != nil {
+		closeErr = fmt.Errorf("close /boot: %w", err)
+	}
+	return errors.Join(syncErr, flushErr, closeErr)
 }
 
 func bootcCommand(ctx context.Context, args ...string) *exec.Cmd {
@@ -107,7 +137,11 @@ func (r rollbackRunner) run(journal *log.Logger, wanted rollbackOptions, mayStar
 		if before.Staged != nil && !before.Staged.DownloadOnly {
 			return rollbackError("StateChanged", "A staged update can still apply at restart. Boot order was not changed.")
 		}
-		// This also handles a replay after reboot into the requested image.
+		// A manual bootc command may have just set this order. This also
+		// handles a replay after reboot into the requested image.
+		if err := r.bootSync.flush(); err != nil {
+			return rollbackFlushFailed(journal, err)
+		}
 		return &reply{Parameters: rollbackResult{RollbackQueued: queueRollback}}
 	}
 	if before.Staged != nil && before.Staged.digest() != wanted.staged {
@@ -120,11 +154,16 @@ func (r rollbackRunner) run(journal *log.Logger, wanted rollbackOptions, mayStar
 	if !mayStart() {
 		return nil
 	}
-	// Once started, finish and verify even if the client disconnects. Never
-	// run a second toggle to try to fix a failure or an unexpected result.
+	// Once started, finish, flush and verify even if the client disconnects.
+	// Never run a second toggle to try to fix a failure or an unexpected result.
 	runErr := cmd.Run()
 	flushBootcOutput(output)
+	// A failed bootc command may still have rewritten the boot menu.
+	flushErr := r.bootSync.flush()
 	after, err := r.readStatus(journal)
+	if flushErr != nil {
+		return rollbackFlushFailed(journal, errors.Join(flushErr, runErr, err))
+	}
 	if runErr != nil || err != nil {
 		return rollbackFailed(journal, errors.Join(runErr, err))
 	}
@@ -143,6 +182,11 @@ func rollbackError(name, message string) *reply {
 func rollbackFailed(journal *log.Logger, err error) *reply {
 	journal.Printf("system image rollback failed: %v", err)
 	return rollbackError("Failed", "The system image rollback could not be confirmed. Refresh system image status and see the system journal.")
+}
+
+func rollbackFlushFailed(journal *log.Logger, err error) *reply {
+	journal.Printf("system image rollback could not flush the boot partition: %v", err)
+	return rollbackError("Failed", "The boot order change may not have been saved. Restart normally; do not force the computer off.")
 }
 
 // lockStager takes the same Linux flock as the stager and snosi-stream. Its

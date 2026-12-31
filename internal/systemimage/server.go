@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/frostyard/updex/v2/internal/varlinkpeer"
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -65,7 +66,11 @@ type result struct {
 func Serve(ctx context.Context, conn *net.UnixConn, journal *log.Logger) error {
 	s := service{
 		journal: journal, command: stagerCommand, identify: varlinkpeer.IdentifyWithPIDFD, authorize: varlinkpeer.AskPolkit,
-		rollback: rollbackRunner{runDir: snosiRunDir, command: bootcCommand},
+		rollback: rollbackRunner{
+			runDir:   snosiRunDir,
+			command:  bootcCommand,
+			bootSync: bootSyncOps{open: unix.Open, syncfs: unix.Syncfs, fsync: unix.Fsync, close: unix.Close},
+		},
 	}
 	return s.serve(ctx, conn)
 }

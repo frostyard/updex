@@ -133,7 +133,7 @@ func TestRollbackDisconnectDuringQuestion(t *testing.T) {
 // stays held at all three steps: status, toggle, status.
 func fakeRollback(t *testing.T, runDir string, responses []string, toggle func(context.Context) *exec.Cmd) rollbackRunner {
 	t.Helper()
-	return rollbackRunner{runDir: runDir, command: func(ctx context.Context, args ...string) *exec.Cmd {
+	r := rollbackRunner{runDir: runDir, command: func(ctx context.Context, args ...string) *exec.Cmd {
 		t.Helper()
 		lock, err := lockStager(runDir)
 		if lock != nil {
@@ -157,6 +157,12 @@ func fakeRollback(t *testing.T, runDir string, responses []string, toggle func(c
 		t.Errorf("unexpected bootc invocation: %v", args)
 		return exec.CommandContext(ctx, "/bin/false")
 	}}
+	noop := func(int) error { return nil }
+	r.bootSync = bootSyncOps{
+		open:   func(string, int, uint32) (int, error) { return 0, nil },
+		syncfs: noop, fsync: noop, close: noop,
+	}
+	return r
 }
 
 func statusScript(status string) string { return "printf '%s' '" + status + "'" }
@@ -168,6 +174,7 @@ func TestRollbackStateAndStageConsent(t *testing.T) {
 	queuedWithStage := testStatus(imageA, imageB, imageC, true, false)
 	for _, tc := range []struct {
 		name, target, consent, before, after, toggle, err string
+		flushFailure                                      string
 		result                                            rollbackResult
 	}{
 		{name: "schedule rollback", target: imageB, before: old, after: queued, toggle: ":", result: rollbackResult{RollbackQueued: true, Changed: true}},
@@ -186,6 +193,12 @@ func TestRollbackStateAndStageConsent(t *testing.T) {
 		{name: "confirmed stage is discarded", target: imageB, before: withStage, consent: imageC, after: queued, toggle: ":", result: rollbackResult{RollbackQueued: true, Changed: true, DiscardedStagedUpdate: true}},
 		{name: "confirmed stage went away", target: imageB, before: old, consent: imageC, after: queued, toggle: ":", result: rollbackResult{RollbackQueued: true, Changed: true}},
 		{name: "failed toggle still reads back, never retries", target: imageB, before: old, after: queued, toggle: "exit 1", err: "Failed"},
+		{name: "open failure after toggle", target: imageB, before: old, after: queued, toggle: ":", err: "Failed", flushFailure: "open"},
+		{name: "syncfs failure after toggle", target: imageB, before: old, after: queued, toggle: ":", err: "Failed", flushFailure: "syncfs"},
+		{name: "fsync failure after toggle", target: imageB, before: old, after: queued, toggle: ":", err: "Failed", flushFailure: "fsync"},
+		{name: "close failure after toggle", target: imageB, before: old, after: queued, toggle: ":", err: "Failed", flushFailure: "close"},
+		{name: "failed toggle and flush", target: imageB, before: old, after: queued, toggle: "exit 1", err: "Failed", flushFailure: "fsync"},
+		{name: "already queued but flush failed", target: imageB, before: queued, err: "Failed", flushFailure: "fsync"},
 		{name: "zero exit but order unchanged", target: imageB, before: old, after: old, toggle: ":", err: "Failed"},
 		{name: "zero exit but target changed", target: imageB, before: old, after: testStatus(imageA, imageD, "", true, false), toggle: ":", err: "Failed"},
 		{name: "zero exit but stage still present", target: imageB, before: withStage, consent: imageC, after: queuedWithStage, toggle: ":", err: "Failed"},
@@ -197,11 +210,13 @@ func TestRollbackStateAndStageConsent(t *testing.T) {
 				reads = append(reads, statusScript(tc.after))
 			}
 			var calls []string
-			var toggle func(context.Context) *exec.Cmd
-			if tc.toggle != "" {
-				toggle = func(ctx context.Context) *exec.Cmd {
-					return exec.CommandContext(ctx, "/bin/sh", "-c", tc.toggle)
+			var toggleCmd *exec.Cmd
+			toggle := func(ctx context.Context) *exec.Cmd {
+				if tc.toggle == "" {
+					t.Error("unexpected bootc rollback")
 				}
+				toggleCmd = exec.CommandContext(ctx, "/bin/sh", "-c", tc.toggle)
+				return toggleCmd
 			}
 			r := fakeRollback(t, testutil.TrustedTempDir(t), reads, toggle)
 			command := r.command
@@ -209,7 +224,40 @@ func TestRollbackStateAndStageConsent(t *testing.T) {
 				calls = append(calls, args[0])
 				return command(ctx, args...)
 			}
-			c := serveTest(t, service{rollback: r})
+			const bootFD = 42
+			recordSync := func(name string, fd int) error {
+				calls = append(calls, name)
+				if fd != bootFD {
+					t.Errorf("%s used fd %d, want the /boot fd %d", name, fd, bootFD)
+				}
+				if name == tc.flushFailure {
+					return unix.EIO
+				}
+				return nil
+			}
+			r.bootSync = bootSyncOps{
+				open: func(path string, flags int, _ uint32) (int, error) {
+					if path != "/boot" || flags != unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC {
+						t.Errorf("opened %s with flags %#x, want /boot with an automount-triggering directory open", path, flags)
+					}
+					if tc.toggle != "" && (toggleCmd == nil || toggleCmd.ProcessState == nil) {
+						t.Error("flush began before bootc rollback finished")
+					}
+					lock, err := lockStager(r.runDir)
+					if lock != nil {
+						_ = lock.Close()
+					}
+					if !errors.Is(err, unix.EWOULDBLOCK) {
+						t.Errorf("stager lock not held during /boot open: %v", err)
+					}
+					return bootFD, recordSync("open", bootFD)
+				},
+				syncfs: func(fd int) error { return recordSync("syncfs", fd) },
+				fsync:  func(fd int) error { return recordSync("fsync", fd) },
+				close:  func(fd int) error { return recordSync("close", fd) },
+			}
+			var journal bytes.Buffer
+			c := serveTest(t, service{rollback: r, journal: log.New(&journal, "", 0)})
 			c.send(t, rollbackCall(tc.target, tc.consent, false))
 			got := c.read(t)
 			wantErr := tc.err
@@ -224,10 +272,28 @@ func TestRollbackStateAndStageConsent(t *testing.T) {
 			}
 			wantCalls := []string{"status"}
 			if tc.toggle != "" {
-				wantCalls = append(wantCalls, "rollback", "status")
+				wantCalls = append(wantCalls, "rollback")
+			}
+			if tc.toggle != "" || tc.err == "" || tc.flushFailure != "" {
+				wantCalls = append(wantCalls, "open")
+				if tc.flushFailure != "open" {
+					wantCalls = append(wantCalls, "syncfs", "fsync", "close")
+				}
+			}
+			if tc.toggle != "" {
+				wantCalls = append(wantCalls, "status")
 			}
 			if !slices.Equal(calls, wantCalls) {
-				t.Errorf("bootc calls = %v, want %v", calls, wantCalls)
+				t.Errorf("calls = %v, want %v", calls, wantCalls)
+			}
+			if tc.flushFailure != "" {
+				if msg := got.Parameters.Message; !strings.Contains(msg, "may not have been saved") ||
+					!strings.Contains(msg, "Restart normally") || strings.Contains(msg, "/boot") {
+					t.Errorf("flush failure did not give restart advice without leaking diagnostics: %q", msg)
+				}
+				if !strings.Contains(journal.String(), tc.flushFailure+" /boot: "+unix.EIO.Error()) {
+					t.Errorf("journal missing flush failure diagnostic: %s", journal.String())
+				}
 			}
 			c.eof(t)
 		})
