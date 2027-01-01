@@ -5,17 +5,17 @@ go 1.27.5
 require (
 	github.com/ProtonMail/go-crypto v1.5.2
 	github.com/erofs/go-erofs v0.3.2
-	github.com/frostyard/clix v0.5.2
-	github.com/frostyard/std v0.5.1
+	github.com/frostyard/clix v0.5.3
+	github.com/frostyard/std v0.5.2
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/hashicorp/go-version v1.9.0
-	github.com/klauspost/compress v1.20.5
+	github.com/klauspost/compress v1.21.0
 	github.com/schollz/progressbar/v3 v3.19.1
 	github.com/spf13/cobra v1.10.2
-	github.com/ulikunitz/xz v0.5.17
+	github.com/ulikunitz/xz v0.5.18
 	go.yaml.in/yaml/v3 v3.0.6
-	golang.org/x/sys v0.50.0
-	golang.org/x/term v0.48.0
+	golang.org/x/sys v0.51.0
+	golang.org/x/term v0.49.0
 	gopkg.in/ini.v1 v1.68.0
 )
 
