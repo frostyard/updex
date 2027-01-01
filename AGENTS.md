@@ -85,7 +85,7 @@ make svu-version-check  # Fail unless svu is the mise.toml pin (make bump runs i
 make bump-main-check   # Fail unless HEAD is main and equals origin/main (make bump runs it after svu-version-check and again before tagging)
 make check        # fmt + lint + test (mutating: fmt rewrites files)
 make verify       # Non-mutating, credential-free gate for read-only reviewers: tidy diff, vet, gofmt -l, exact-pin lint, non-E2E tests (run under umask 0077)
-make ci           # Credential-free gate matching CI's fail-fast order: make verify first, then docs integrity, corrections, coverage, E2E, systemd units, race, cross-build
+make ci           # Credential-free gate matching CI's fail-fast order: make verify first, then docs integrity, corrections, coverage, E2E, systemd units, race, cross-build and licence notices
 make corrections-check     # Check the form of every record in .memory/corrections/ (no comparison)
 make corrections-base BASE=<ref>  # Also compare the records with BASE: append-only, no record removed, renamed or changed
 make test-cover   # Tests with HTML coverage report
@@ -105,8 +105,9 @@ Run `make ci` before opening a pull request; a read-only reviewer — one that
 must not rewrite files — runs `make verify` instead of `make check`. What each
 runs, in order, is in
 [overview — CI and Releases](docs/design/overview.md#ci-and-releases). `make ci`
-requires `golangci-lint` (the exact `mise.toml` pin; bump it only there), Node.js
-and `systemd-analyze` (install systemd). `scripts/check-corrections.mjs` is a
+requires `golangci-lint` (the exact `mise.toml` pin; bump it only there), Node.js,
+Python 3 (licence collection) and `systemd-analyze` (install systemd).
+`scripts/check-corrections.mjs` is a
 byte-identical copy of frostyard/core's script: change it in core, then copy it,
 never here. `make ci` enforces a total statement-coverage gate of
 `max(80.0, baseline - 0.5)` (`make coverage-check`, `.coverage-baseline`). When
@@ -160,6 +161,9 @@ the `Makefile`; `updex/*_contract_test.go` pins most of it. Do not miss:
 - A rename or move of a file listed in `.github/risk-paths.json` updates the
   list in the same pull request. Do not add another workflow that sets
   pull-request labels.
+- The build collects licence notices per executable; never commit the
+  generated `THIRD_PARTY_NOTICES.txt`. See the
+  [packaging guide](docs/design/packaging-and-maintainers.md#licence-files).
 - The unit text comes only from `updex.DaemonUnits()` and
   `updex.SuiteSwitchUnit()`, except the Varlink units in `packaging/`
   (ADR-0025). The only maintainer scripts are the deb's `postinst` and

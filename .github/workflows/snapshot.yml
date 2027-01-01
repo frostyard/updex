@@ -54,3 +54,8 @@ jobs:
       # when the .deb stops shipping the update units.
       - name: Check that the .deb ships the update units
         run: ./scripts/check-deb-units.sh dist/*_amd64.deb
+
+      - name: Check licence files in both .deb packages
+        run: |
+          ./scripts/check-deb-licenses.sh dist/*_amd64.deb
+          ./scripts/check-deb-licenses.sh dist/*_arm64.deb

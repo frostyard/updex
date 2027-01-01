@@ -63,11 +63,16 @@ builds:
       - -trimpath
     ldflags:
       - -s -w -X main.version={{ .Version }} -X main.commit={{ .Commit }} -X main.date={{ .CommitDate }} -X main.builtBy=goreleaser
+    hooks:
+      post:
+        - python3 scripts/license-notices.py "{{ .Path }}"
 
 archives:
   - files:
       - README.md
       - LICENSE
+      - src: '{{ dir .ArtifactPath }}/THIRD_PARTY_NOTICES.txt'
+        strip_parent: true
 
 
 checksum:
@@ -111,6 +116,14 @@ nfpms:
       Install, update and manage systemd-sysexts on Linux systems.
     license: MIT
     contents:
+      - src: ./LICENSE
+        dst: /usr/share/doc/frostyard-updex/copyright
+        file_info:
+          mode: 0644
+      - src: '{{ dir .ArtifactPath }}/THIRD_PARTY_NOTICES.txt'
+        dst: /usr/share/doc/frostyard-updex/THIRD_PARTY_NOTICES.txt
+        file_info:
+          mode: 0644
       - src: ./completions/updex.bash
         dst: /etc/bash_completion.d/updex
         file_info:

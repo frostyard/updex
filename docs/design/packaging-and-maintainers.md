@@ -170,7 +170,25 @@ installs to 1 of the 4 destinations. A non-empty
 `nfpms[0].contents` list for that format (GoReleaser's `mergeOverrides`
 merges with mergo `WithOverride`, which replaces a slice), so the test applies
 the same rule to each such override list: it must also hold exactly the 4
-entries at 0644. Today the overrides hold only `dependencies`.
+entries at 0644. The overrides do not set `contents`.
+
+## Licence files
+
+The deb, rpm and apk install updex's `LICENSE` as
+`/usr/share/doc/frostyard-updex/copyright` and the Go licence texts as
+`/usr/share/doc/frostyard-updex/THIRD_PARTY_NOTICES.txt`, both at mode 0644.
+The tarballs include `LICENSE` and `THIRD_PARTY_NOTICES.txt` at the archive
+root.
+
+GoReleaser runs [the notice collector](../../scripts/license-notices.py) after
+building each executable ([ADR-0031](../adr/0031-generate-licence-notices-from-release-binaries.md)).
+It checks the binary's linked module list against the matching `go list -deps`
+graph and reads local licence and notice files for those packages, including
+the Go toolchain's standard library and its vendored modules. The collector
+cannot download modules and fails by name if a module has no root licence
+text. `make ci` runs it for both release architectures and exercises the
+missing-licence case with a fixture. To check a built Debian package, run
+`scripts/check-deb-licenses.sh PACKAGE.deb`.
 
 ## Auto-update units
 

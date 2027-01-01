@@ -1003,7 +1003,8 @@ func TestRiskPathsListCoversHighRiskFiles(t *testing.T) {
 	}
 	var list struct {
 		Paths []struct {
-			Glob string `json:"glob"`
+			Glob  string `json:"glob"`
+			Level string `json:"level"`
 		} `json:"paths"`
 	}
 	if err := json.Unmarshal(data, &list); err != nil {
@@ -1022,6 +1023,8 @@ func TestRiskPathsListCoversHighRiskFiles(t *testing.T) {
 		".svu.yml",
 		"scripts/units.sh",
 		"scripts/check-deb-units.sh",
+		"scripts/license-notices.py",
+		"scripts/check-deb-licenses.sh",
 		"scripts/completions.sh",
 		"scripts/manpages.sh",
 		"Makefile",
@@ -1069,12 +1072,13 @@ func TestRiskPathsListCoversHighRiskFiles(t *testing.T) {
 			continue
 		}
 		covered := slices.ContainsFunc(list.Paths, func(entry struct {
-			Glob string `json:"glob"`
+			Glob  string `json:"glob"`
+			Level string `json:"level"`
 		}) bool {
-			return matchRiskPathGlob(entry.Glob, file)
+			return (entry.Level == "L1" || entry.Level == "L2") && matchRiskPathGlob(entry.Glob, file)
 		})
 		if !covered {
-			t.Errorf("no glob in .github/risk-paths.json matches the high-risk file %q", file)
+			t.Errorf("no L1 or L2 glob in .github/risk-paths.json matches the high-risk file %q", file)
 		}
 	}
 }
