@@ -214,7 +214,7 @@ verify: verify-static
 	@echo "==> unit tests (umask 0077)"
 	umask 0077 && $(GO) test -count=1 $$($(GO) list ./... | grep -v '/tests/e2e$$')
 
-## ci: Run the credential-free CI gate (verify first, then docs integrity, corrections, coverage, systemd units, race, and cross-build; the non-E2E tests run again with coverage)
+## ci: Run the credential-free CI gate (verify first, then docs integrity, corrections, coverage, systemd units, race, cross-build and licence notices; the non-E2E tests run again with coverage)
 ci: verify
 	@echo "==> docs-integrity checker self-test"
 	$(MAKE) test-docs-check
@@ -244,9 +244,13 @@ ci: verify
 	$(MAKE) units-check
 	@echo "==> race detector"
 	$(GO) test -race -short -v $$($(GO) list ./... | grep -v '/tests/e2e$$')
-	@echo "==> cross-architecture build"
-	GOOS=linux GOARCH=amd64 $(MAKE) build
-	GOOS=linux GOARCH=arm64 $(MAKE) build
+	@echo "==> licence notice fixtures"
+	./scripts/test-license-notices.sh
+	@echo "==> cross-architecture build and licence notices"
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(MAKE) build
+	python3 scripts/license-notices.py build/updex
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 $(MAKE) build
+	python3 scripts/license-notices.py build/updex
 	@echo "==> CI gate passed"
 
 ## help: Show this help message

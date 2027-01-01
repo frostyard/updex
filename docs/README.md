@@ -141,6 +141,8 @@ frostyard/core, see [org-adrs.md](org-adrs.md).
   request a wanted image rather than exposing the bootc rollback toggle
 - [ADR-0030](adr/0030-flush-the-booted-esp-after-rollback.md) —
   explicitly flush the booted ESP block device after system-wide writeback
+- [ADR-0031](adr/0031-generate-licence-notices-from-release-binaries.md) —
+  generate each binary's licence notices during packaging
 
 ### Design
 

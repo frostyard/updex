@@ -1712,8 +1712,10 @@ the `max(80.0, baseline - 0.5)` total statement-coverage gate
 `.coverage-baseline`), the black-box `tests/e2e/` suite as a separate
 non-coverage step, the systemd unit checker self-test and verification
 (`make test-units-check`, `make units-check`), the same unit tests under the
-race detector with `-short`, then Linux
-amd64 and arm64 builds. `scripts/check-corrections.mjs` is a byte-identical
+race detector with `-short`, the licence collector's fixture test, then
+`CGO_ENABLED=0` Linux amd64 and arm64 builds followed by notice generation for
+each (Python 3; see [licence files](packaging-and-maintainers.md#licence-files)).
+`scripts/check-corrections.mjs` is a byte-identical
 copy of frostyard/core's script: change it in core, then copy it, never here.
 The unit and race stages do not filter by test name, but the race stage's
 `-short` skips some subprocess tests (the man-page and units hook checks among
@@ -1846,7 +1848,8 @@ steps, and runs `scripts/check-deb-units.sh` against a fake `dpkg-deb`.
 `systemd-analyze` fails rather than skips. After GoReleaser publishes,
 `snapshot.yml` runs `scripts/check-deb-units.sh` on the amd64 `.deb`, failing
 the nightly unless the 5 units and the polkit policy are listed as 0644 files
-and the link for the Varlink socket is there.
+and the link for the Varlink socket is there. The nightly workflow also calls
+`scripts/check-deb-licenses.sh` on both architectures' Debian packages.
 
 Releases are tagged `vMAJOR.MINOR.PATCH`. Maintainers run `make bump`, which
 first runs `make svu-version-check` (fails with `mise install` when svu is

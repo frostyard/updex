@@ -45,6 +45,9 @@ workflow, rather than trusting only a checksum served alongside it. The
 A host with a compressed EROFS sysext also needs `erofs-utils >= 1.8.5`; see
 [erofs-utils for compressed sysext images](../design/packaging-and-maintainers.md).
 
+The packages and tarballs include updex's licence and third-party notices;
+see [licence files](../design/packaging-and-maintainers.md#licence-files).
+
 ### Build from source
 
 With [Go 1.27.5](https://go.dev/doc/install) and `make`, run `make build` to

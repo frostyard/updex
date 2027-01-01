@@ -10,6 +10,7 @@
     { "glob": ".claude/settings.json", "level": "L2", "why": "workflow-and-permissions: governance, the tool-layer deny of merge, approve and release" },
     { "glob": "{.goreleaser.yaml,.svu.yml}", "level": "L1", "why": "release-and-publication: publication, the release build, the package contents and the version rule" },
     { "glob": "scripts/{units,check-deb-units,completions,manpages}.sh", "level": "L1", "why": "release-and-publication: publication, the GoReleaser before-hooks (completions, man pages, units) that run in the release job and the nightly .deb check" },
+    { "glob": "scripts/{license-notices.py,check-deb-licenses.sh}", "level": "L1", "why": "release-and-publication: publication, generates dependency notices for release artifacts and checks the nightly Debian packages" },
     { "glob": "scripts/check-corrections.mjs", "level": "L2", "why": "workflow-and-permissions: governance, the corrections validation gate that make ci runs" },
     { "glob": "scripts/changelog.mjs", "level": "L1", "why": "release-and-publication: publication, advisory release-note checking and the renderer that can supply --release-notes" },
     { "glob": "scripts/release-notes.sh", "level": "L1", "why": "release-and-publication: publication, the release-notes selector that can pass --release-notes to GoReleaser" },
