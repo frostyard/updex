@@ -37,7 +37,7 @@ jobs:
       # the two cannot drift.
       # Go still comes from actions/setup-go above (go.mod's `go` line).
       - name: Install pinned tools
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
           install: true
           install_args: golangci-lint
@@ -119,7 +119,7 @@ jobs:
         run: make coverage-check
 
       - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           use_oidc: true
           files: ./coverage.out
@@ -227,7 +227,7 @@ jobs:
       # mise.toml and mise.lock are the single source of every tool pin
       # (core ADR-0043). The gate needs golangci-lint and node.
       - name: Install pinned tools
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
           install: true
           install_args: golangci-lint node
@@ -315,7 +315,7 @@ jobs:
 
       - name: Install the site-pinned Node.js
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
           working_directory: trusted-site
           install: true
@@ -362,7 +362,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
 
